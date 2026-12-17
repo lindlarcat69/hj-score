@@ -36,13 +36,10 @@ def selftest(outdir):
                                log=lambda m: print(m, flush=True), pdf=False,
                                separate_on=os.environ.get("HJ_NOSEP") != "1")
         lead = [v for k, v in files.items() if "Trumpet" in k][0]
+        import scoring
         s = converter.parse(lead)
         got = [(float(n.getOffsetInHierarchy(s)), n.pitch.midi - 2) for n in s.flatten().notes]
-        g0, t0 = got[0][0], truth[0][0]
-        G = {(round(o - g0, 2), m) for o, m in got}
-        T = {(round(o - t0, 2), m) for o, l, m in truth}
-        result = {"ok": True, "truth": len(T), "got": len(G), "correct": len(G & T),
-                  "score": round(len(G & T) / len(T), 3), "files": list(files)}
+        result = dict(ok=True, files=list(files), **scoring.score(got, [(o, m) for o, l, m in truth]))
     except Exception:
         result["error"] = traceback.format_exc()
     (out / "selftest.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")

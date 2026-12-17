@@ -84,6 +84,7 @@ def separate(mix, workdir, log=log_default):
     torch.set_num_threads(threads)
     mins = mix.shape[1] / 44100 / 60
     log(f"▶ 分樂器中（{mins:.1f} 分鐘的音檔，CPU 大約要 {max(1, round(mins * 1.5))}~{max(2, round(mins * 4))} 分鐘）...")
+    torch.manual_seed(0)
     with torch.no_grad():
         out = apply_model(model, wav[None], device="cpu", shifts=1, split=True, overlap=0.25, progress=True)[0]
     out = out * sd + mu
