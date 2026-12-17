@@ -1,0 +1,7 @@
+models/*.th
+dist/
+work/
+ci_out/
+frozen_test/
+__pycache__/
+*.pyc

@@ -1,0 +1,12 @@
+demucs==4.1.0
+librosa>=0.10
+music21>=9
+soundfile
+scipy
+onnxruntime
+pretty_midi
+mir_eval
+resampy
+imageio-ffmpeg
+verovio
+numpy<2.3

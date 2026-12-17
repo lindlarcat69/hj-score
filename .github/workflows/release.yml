@@ -1,0 +1,67 @@
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "發布到 Releases（false = 只測試打包）"
+        default: "true"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: 安裝套件
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+          pip install --no-deps basic-pitch==0.4.0
+          pip install pyinstaller
+      - name: 下載分樂器模型
+        shell: bash
+        run: |
+          mkdir -p models
+          curl -L -o models/5c90dfd2-34c22ccb.th https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/5c90dfd2-34c22ccb.th
+          cp "$(python -c 'import demucs,os;print(os.path.join(os.path.dirname(demucs.__file__),"remote","htdemucs_6s.yaml"))')" models/
+          ls -la models
+      - name: 測試（真的分樂器 + 轉譜）
+        run: python tests/ci_real.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-test-output
+          path: |
+            ci_out/result/*.html
+            ci_out/result/*.pdf
+            ci_out/ci_result.json
+          retention-days: 7
+      - name: 打包 exe
+        run: pyinstaller build/hjscore.spec --noconfirm --distpath dist --workpath work
+      - name: 測試打包後的 exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\HJScore\HJScore.exe -ArgumentList "--selftest","$PWD\frozen_test" -Wait -PassThru
+          Get-Content frozen_test\selftest.json
+          if ($p.ExitCode -ne 0) { Get-Content frozen_test\selftest.log -Tail 60; exit 1 }
+          "{0:N0} MB" -f ((Get-ChildItem dist\HJScore -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+      - name: 做安裝檔
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path src\version.py -Pattern 'VERSION = "(.+)"').Matches[0].Groups[1].Value
+          "VER=$ver" >> $env:GITHUB_ENV
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DVer=$ver build\installer.iss
+          "{0:N0} MB" -f ((Get-Item dist\HJScore-Setup.exe).Length / 1MB)
+      - name: 發布
+        if: ${{ github.event.inputs.publish != 'false' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VER" dist/HJScore-Setup.exe --title "HJ扒譜 v$VER" --notes-file CHANGELOG_LATEST.md --latest
