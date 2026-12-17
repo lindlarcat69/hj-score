@@ -1,10 +1,10 @@
-#ifndef Ver
-  #define Ver "0.0.0"
+#ifndef AppVer
+  #define AppVer "0.0.0"
 #endif
 [Setup]
 AppId={{7C1E2B54-9A0B-4E1D-9F5B-3D51C0A0E7A1}
 AppName=HJ扒譜
-AppVersion={#Ver}
+AppVersion={#AppVer}
 AppPublisher=黃杰
 DefaultDirName={localappdata}\Programs\HJScore
 DefaultGroupName=HJ扒譜

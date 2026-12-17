@@ -59,7 +59,7 @@ jobs:
         run: |
           $ver = (Select-String -Path src\version.py -Pattern 'VERSION = "(.+)"').Matches[0].Groups[1].Value
           "VER=$ver" >> $env:GITHUB_ENV
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DVer=$ver build\installer.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVer=$ver build\installer.iss
           "{0:N0} MB" -f ((Get-Item dist\HJScore-Setup.exe).Length / 1MB)
       - name: 發布
         if: ${{ github.event.inputs.publish != 'false' }}
