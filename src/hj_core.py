@@ -65,7 +65,11 @@ def load_mix(path, start=None, end=None, sr=44100):
 
 
 # ---------------------------------------------------------------- 分樂器
-def separate(mix, workdir, log=log_default):
+def _noop(*a, **k):
+    pass
+
+
+def separate(mix, workdir, log=log_default, emit=_noop):
     import torch
     from demucs.pretrained import get_model
     from demucs.apply import apply_model
@@ -85,8 +89,16 @@ def separate(mix, workdir, log=log_default):
     mins = mix.shape[1] / 44100 / 60
     log(f"▶ 分樂器中（{mins:.1f} 分鐘的音檔，CPU 大約要 {max(1, round(mins * 1.5))}~{max(2, round(mins * 4))} 分鐘）...")
     torch.manual_seed(0)
+    total = mix.shape[1]
+    nbag = len(getattr(model, "models", [model]))
+
+    def cb(d):
+        if d.get("state") == "end":
+            frac = (d.get("model_idx_in_bag", 0) + min(1.0, (d.get("segment_offset", 0) + 44100 * 8) / total)) / nbag
+            emit("progress", {"stage": "separate", "pct": round(min(frac, 1.0) * 100, 1)})
     with torch.no_grad():
-        out = apply_model(model, wav[None], device="cpu", shifts=1, split=True, overlap=0.25, progress=True)[0]
+        out = apply_model(model, wav[None], device="cpu", shifts=1, split=True, overlap=0.25,
+                          progress=True, callback=cb)[0]
     out = out * sd + mu
     os.makedirs(workdir, exist_ok=True)
     paths = {}
@@ -516,6 +528,27 @@ def render_html(xml_paths, html_path, title):
     return len(pages)
 
 
+def render_live(xml_path, staff_labels, title):
+    """給即時寫譜畫面用：一長條的 SVG + 每個音出現的時間順序"""
+    import json as _json
+    import verovio
+    tk = verovio.toolkit()
+    tk.setOptions({"pageWidth": 3000, "pageHeight": 60000, "adjustPageHeight": True, "scale": 36,
+                   "breaks": "auto", "header": "none", "footer": "none", "pageMarginTop": 40,
+                   "pageMarginLeft": 40, "pageMarginRight": 40, "svgViewBox": True})
+    tk.loadData(Path(xml_path).read_text(encoding="utf-8"))
+    svgs = [tk.renderToSVG(i) for i in range(1, tk.getPageCount() + 1)]
+    tm = tk.renderToTimemap({"includeRests": False, "includeMeasures": False})
+    if isinstance(tm, str):
+        tm = _json.loads(tm)
+    order = []
+    for ev in tm:
+        on = ev.get("on") or []
+        if on:
+            order.append([ev.get("qstamp", 0), on])
+    return {"svgs": svgs, "order": order, "staves": staff_labels, "title": title}
+
+
 def find_edge():
     for c in [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
               r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]:
@@ -541,23 +574,42 @@ def html_to_pdf(html_path, pdf_path):
 
 
 # ---------------------------------------------------------------- 主流程
+def safe_name(t):
+    t = "".join("_" if c in '\\/:*?"<>|' else c for c in t).strip(" .")
+    return (t or "未命名")[:60]
+
+
+def envelope(y, n=800):
+    k = max(1, len(y) // n)
+    e = np.abs(y[: k * n]).reshape(-1, k).max(1)
+    return [round(float(v), 3) for v in e / (e.max() + 1e-9)]
+
+
 def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
-        separate_on=True, log=log_default, pdf=True):
-    title = os.path.splitext(os.path.basename(audio))[0][:60]
+        separate_on=True, log=log_default, pdf=True, emit=_noop, title=None):
+    title = safe_name(title or os.path.splitext(os.path.basename(audio))[0])
     outdir = Path(outdir or Path(audio).resolve().parent / f"{title}_譜")
     outdir.mkdir(parents=True, exist_ok=True)
     stemdir = outdir / "分軌音檔"
     partdir = outdir / "分譜"
     partdir.mkdir(exist_ok=True)
 
+    emit("stage", {"stage": "load"})
     log("▶ 讀音檔...")
     mix = load_mix(audio, start, end)
     mono = librosa.resample(mix.mean(0), orig_sr=44100, target_sr=SR_TRANS)
+    emit("wave", {"env": envelope(mono), "dur": len(mono) / SR_TRANS, "title": title})
+
+    def send_notes(pid, ev):
+        emit("notes", {"part": pid, "name": PART_DEFS[pid]["name"],
+                       "notes": [[round(a, 3), round(b, 3), int(p)] for a, b, p, *_ in ev]})
 
     events = {}
     drums_y = None
     if separate_on:
-        stems = separate(mix, str(stemdir), log)
+        emit("stage", {"stage": "separate"})
+        stems = separate(mix, str(stemdir), log, emit)
+        emit("stage", {"stage": "transcribe"})
         en = {k: rms(v) for k, v in stems.items()}
         loud = max(v for k, v in en.items() if k != "drums")
         if "drums" in stems and en["drums"] > loud * 0.1:
@@ -573,10 +625,12 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
                 continue
             log(f"▶ 轉譜：{PART_DEFS[pid]['name']}...")
             kind = PART_DEFS[pid]["kind"]
+            emit("part", {"part": pid, "name": PART_DEFS[pid]["name"]})
             if kind == "melody":
                 ev = lead_from(stems[src], "C3")
                 if len(ev) >= 8:
                     events[pid] = ev
+                    send_notes(pid, ev)
                 continue
             ev = transcribe(stems[src], fmax=400 if kind == "bass" else None,
                             onset=0.55 if kind == "poly" else 0.5)
@@ -589,6 +643,7 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
                 ev = [e for e in ev if e[3] > 0.25]
             if len(ev) >= 8:
                 events[pid] = ev
+                send_notes(pid, ev)
             else:
                 log("    音太少，略過")
         if "lead" not in events:
@@ -601,15 +656,20 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
             os.makedirs(stemdir, exist_ok=True)
             lead_wav = os.path.join(str(stemdir), "旋律樂器合併.wav")
             sf.write(lead_wav, acc, 44100)
+            emit("part", {"part": "lead", "name": PART_DEFS["lead"]["name"]})
             ev = lead_from(lead_wav, "E3")
             if len(ev) >= 8:
                 events["lead"] = ev
+                send_notes("lead", ev)
     else:
         tmp = outdir / "_mix.wav"
         sf.write(tmp, mix.T, 44100)
         log("▶ 轉譜（不分軌，只抓主旋律）...")
+        emit("stage", {"stage": "transcribe"})
+        emit("part", {"part": "lead", "name": PART_DEFS["lead"]["name"]})
         events["lead"] = lead_from(str(tmp), "C3")
         tmp.unlink()
+        send_notes("lead", events["lead"])
 
     if not events:
         raise RuntimeError("沒有抓到任何音")
@@ -621,6 +681,7 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
             events[pid] = clean_mono(events[pid], pcs)
 
     # 拍子
+    emit("stage", {"stage": "beat"})
     first_t = min(e[0] for e in all_ev)
     if bpm:
         bg = BeatGrid(None, bpm_fixed=bpm, origin=first_t)
@@ -649,6 +710,8 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
     total = max(a + l for _, seq in spec for a, l, _ in seq)
     total = ((total + bar - 1) // bar) * bar
 
+    emit("beats", {"bpm": round(bg.bpm), "key": NOTE_NAMES[key_pc] + ("" if kmode == "major" else "m")})
+    emit("stage", {"stage": "write"})
     log("▶ 排版總譜和分譜...")
     files = {}
     all_parts = []
@@ -659,6 +722,16 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
     score.write("musicxml", fp=str(xml_full))
     files["總譜"] = xml_full
     render_list = [("總譜", xml_full)]
+    try:
+        labels = []
+        for pid, _ in spec:
+            if PART_DEFS[pid]["kind"] == "piano":
+                labels += [PART_DEFS[pid]["name"] + " 右手", PART_DEFS[pid]["name"] + " 左手"]
+            else:
+                labels.append(PART_DEFS[pid]["name"])
+        emit("score", render_live(xml_full, labels, title))
+    except Exception as e:
+        log(f"  （即時寫譜畫面失敗：{e}）")
     for pid, seq in spec:
         nm = PART_DEFS[pid]["name"]
         ps = make_parts(pid, seq, grid, beats, key_pc, kmode, bg.bpm, total, first=True)
@@ -690,7 +763,10 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
     except Exception as e:
         log(f"  預覽失敗：{e}")
 
+    emit("stage", {"stage": "done"})
     log("\n✅ 完成！")
     for k, v in files.items():
         log(f"  {k}：{v}")
-    return str(outdir), {k: str(v) for k, v in files.items()}
+    res = {k: str(v) for k, v in files.items()}
+    emit("done", {"outdir": str(outdir), "files": res})
+    return str(outdir), res

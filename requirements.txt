@@ -10,3 +10,4 @@ resampy
 imageio-ffmpeg
 verovio
 numpy<2.3
+yt-dlp

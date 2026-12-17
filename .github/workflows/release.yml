@@ -53,6 +53,9 @@ jobs:
           $p = Start-Process -FilePath dist\HJScore\HJScore.exe -ArgumentList "--selftest","$PWD\frozen_test" -Wait -PassThru
           Get-Content frozen_test\selftest.json
           if ($p.ExitCode -ne 0) { Get-Content frozen_test\selftest.log -Tail 60; exit 1 }
+          $u = Start-Process -FilePath dist\HJScore\HJScore.exe -ArgumentList "--uitest","$PWD\frozen_test" -Wait -PassThru
+          Get-Content frozen_test\uitest.json
+          if ($u.ExitCode -ne 0) { exit 1 }
           "{0:N0} MB" -f ((Get-ChildItem dist\HJScore -Recurse | Measure-Object Length -Sum).Sum / 1MB)
       - name: 做安裝檔
         shell: pwsh
