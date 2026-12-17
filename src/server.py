@@ -286,7 +286,7 @@ def launch(open_window=True, port=None):
         edge = find_edge()
         if edge:
             prof = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "HJScore" / "window"
-            subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={prof}", "--window-size=1320,900",
+            subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={prof}", "--window-size=1280,860",
                               "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"],
                              creationflags=NO_WINDOW)
         else:

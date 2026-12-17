@@ -13,10 +13,10 @@
 html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
   font-family:"Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans TC","PingFang TC",sans-serif;overflow:hidden}
 button{font-family:inherit;cursor:pointer}
-#app{display:grid;grid-template-rows:auto auto 1fr auto;height:100vh}
+#app{display:grid;grid-template-rows:auto auto 1fr auto;grid-template-columns:minmax(0,1fr);height:100vh;width:100vw}
 
 /* ---------- 上方 ---------- */
-header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--bg2);border-bottom:1px solid var(--line)}
+header{min-width:0;display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--bg2);border-bottom:1px solid var(--line)}
 .logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:18px;letter-spacing:1px;white-space:nowrap}
 .logo i{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--acc);color:#1a1205;font-style:normal;font-size:17px}
 .logo small{font-weight:500;color:var(--dim);font-size:11px;letter-spacing:0}
@@ -27,10 +27,10 @@ header{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var
 .inbox input::placeholder{color:#6f6d82}
 .btn{height:34px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg3);color:var(--txt);font-size:13px;white-space:nowrap}
 .btn:hover{border-color:#55536e}
-.go{height:42px;padding:0 22px;border-radius:10px;border:0;background:var(--acc);color:#1a1205;font-weight:800;font-size:15px;box-shadow:0 4px 18px #ff9f1c33}
+.go{flex:none;height:42px;padding:0 22px;border-radius:10px;border:0;background:var(--acc);color:#1a1205;font-weight:800;font-size:15px;box-shadow:0 4px 18px #ff9f1c33}
 .go:hover{background:var(--acc2)}
 .go:disabled{background:#4a4858;color:#8d8ba0;box-shadow:none;cursor:default}
-.icon{width:42px;height:42px;border-radius:10px;border:1px solid var(--line);background:var(--bg3);color:var(--txt);font-size:18px}
+.icon{flex:none;width:42px;height:42px;border-radius:10px;border:1px solid var(--line);background:var(--bg3);color:var(--txt);font-size:18px}
 .icon.on{border-color:var(--acc);color:var(--acc)}
 
 #settings{position:absolute;right:16px;top:64px;width:340px;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:14px 16px;z-index:20;box-shadow:0 16px 40px #0008;display:none}
@@ -93,7 +93,7 @@ main{display:grid;grid-template-rows:1fr 210px;min-height:0}
 
 /* ---------- 下方 ---------- */
 footer{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg2);border-top:1px solid var(--line);min-height:56px}
-#status{flex:1;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status{flex:1;min-width:0;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #status b{color:var(--txt)}
 .bar{width:180px;height:6px;border-radius:9px;background:var(--bg3);overflow:hidden;display:none}
 .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .3s}
@@ -261,7 +261,7 @@ function handle(k,v){
   if(k==="score"){ writeScore(v); return; }
   if(k==="done"){ finish(v); return; }
   if(k==="error"){ running=false; $("#go").disabled=false; $("#go").textContent="開始扒譜"; bar(null);
-    status(`<span style="color:var(--err)">出錯了：${v.msg}</span>`); $("#sub").textContent="出了點問題"; logBox.classList.add("show"); }
+    status(`<span style="color:var(--err)" title="${String(v.msg).replace(/"/g,"'")}">出錯了：${String(v.msg).split("\n")[0]}</span>（詳細在「紀錄」）`); $("#sub").textContent="出了點問題"; logBox.classList.add("show"); }
 }
 
 function resetView(){
