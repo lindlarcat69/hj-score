@@ -15,6 +15,9 @@ import librosa
 from music21 import (stream, note, chord, meter, tempo as m21tempo, key as m21key,
                      clef, metadata, instrument, layout)
 
+import logging
+logging.getLogger().setLevel(logging.ERROR)
+
 SR_TRANS = 22050
 NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -116,6 +119,91 @@ def rms(path):
     if y.ndim > 1:
         y = y.mean(1)
     return float(np.sqrt(np.mean(y ** 2)) + 1e-12)
+
+
+def melody_pyin(wav_path, low="E3", high="C7"):
+    """主旋律追蹤：抓最突出的那條單音線（獨奏通常最大聲、最前面）"""
+    from scipy.signal import butter, sosfilt
+    hop = 256
+    y, sr = librosa.load(wav_path, sr=SR_TRANS, mono=True)
+    fmin = librosa.note_to_hz(low)
+    y = sosfilt(butter(4, fmin * 0.9, "highpass", fs=sr, output="sos"), y)
+    f0, voiced, prob = librosa.pyin(y, fmin=fmin, fmax=librosa.note_to_hz(high), sr=sr,
+                                    hop_length=hop, frame_length=2048)
+    n = len(f0)
+    midi = np.where(voiced, librosa.hz_to_midi(np.nan_to_num(f0, nan=1.0)), np.nan)
+    e = librosa.feature.rms(y=y, hop_length=hop)[0][:n]
+    midi[e < np.max(e) * 0.03] = np.nan
+    r = np.round(midi)
+    sm = r.copy()
+    for i in range(n):
+        w = r[max(0, i - 2): i + 3]
+        w = w[~np.isnan(w)]
+        sm[i] = np.median(w) if len(w) >= 3 and not np.isnan(r[i]) else r[i]
+    onsets = set(librosa.onset.onset_detect(y=y, sr=sr, hop_length=hop, backtrack=True, units="frames"))
+    t = librosa.frames_to_time(np.arange(n), sr=sr, hop_length=hop)
+    notes, cur, st = [], None, 0
+    for i in range(n + 1):
+        v = sm[i] if i < n else np.nan
+        split = i in onsets and cur is not None and not np.isnan(v)
+        if cur is None:
+            if not np.isnan(v):
+                cur, st = v, i
+        elif np.isnan(v) or v != cur or split:
+            t0, t1 = t[st], t[min(i, n - 1)]
+            if t1 - t0 >= 0.07:
+                amp = float(np.mean(e[st:i])) / (np.max(e) + 1e-9)
+                notes.append((float(t0), float(t1), int(cur), amp))
+            cur, st = (None, i) if np.isnan(v) else (v, i)
+    # 很短的縫補起來
+    out = []
+    for nt in notes:
+        if out and nt[0] - out[-1][1] < 0.05:
+            out[-1] = (out[-1][0], nt[0], out[-1][2], out[-1][3])
+        out.append(nt)
+    return out
+
+
+def octave_fix(mel, bp_events):
+    """主旋律追蹤偶爾差一個八度：拿 basic-pitch 的結果對照。
+    看哪個八度有「跟這個音同時起音、而且夠大聲」的音（伴奏長音不算）"""
+    out = []
+    for s0, e0, p, a in mel:
+        dur = e0 - s0
+
+        def support(q):
+            best = 0.0
+            for s1, e1, p1, a1 in bp_events:
+                if p1 != q:
+                    continue
+                ov = min(e0, e1) - max(s0, s1)
+                if ov < 0.4 * dur:
+                    continue
+                sync = 1.0 if abs(s1 - s0) < 0.1 else 0.35
+                best = max(best, a1 * sync)
+            return best
+        cands = {q: support(q) for q in (p, p + 12, p - 12)}
+        best = max(cands, key=cands.get)
+        if best != p and cands[best] > 1.2 * cands[p] + 1e-6:
+            p = best
+        out.append((s0, e0, p, a))
+    return out
+
+
+def drop_quiet(mel, ratio=0.4):
+    """獨奏休息時，追蹤器會去抓伴奏：太小聲的音丟掉"""
+    if len(mel) < 4:
+        return mel
+    med = float(np.median([m[3] for m in mel]))
+    return [m for m in mel if m[3] >= med * ratio]
+
+
+def lead_from(wav, low):
+    mel = melody_pyin(wav, low=low)
+    if len(mel) < 8:
+        return mel
+    bp = transcribe(wav)
+    return drop_quiet(octave_fix(mel, bp))
 
 
 # ---------------------------------------------------------------- 整理
@@ -399,7 +487,7 @@ def render_html(xml_paths, html_path, title):
                    "pageMarginLeft": 60, "pageMarginRight": 60, "pageMarginTop": 60})
     pages = []
     for label, xp in xml_paths:
-        if not tk.loadFile(str(xp)):
+        if not tk.loadData(Path(xp).read_text(encoding="utf-8")):
             continue
         for i in range(1, tk.getPageCount() + 1):
             pages.append((label, i, tk.renderToSVG(i)))
@@ -484,6 +572,11 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
                 continue
             log(f"▶ 轉譜：{PART_DEFS[pid]['name']}...")
             kind = PART_DEFS[pid]["kind"]
+            if kind == "melody":
+                ev = lead_from(stems[src], "C3")
+                if len(ev) >= 8:
+                    events[pid] = ev
+                continue
             ev = transcribe(stems[src], fmax=400 if kind == "bass" else None,
                             onset=0.55 if kind == "poly" else 0.5)
             ev = drop_harmonics(ev)
@@ -497,18 +590,17 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
                 events[pid] = ev
             else:
                 log("    音太少，略過")
-        if "lead" not in events and "other" in events:
-            log("  （沒抓到獨立的獨奏，從管樂組抓最高聲部當獨奏）")
-            events["lead"] = skyline(events["other"], True)
+        if "lead" not in events and "other" in stems:
+            log("  （獨奏被分在管樂組裡，改用「主旋律追蹤」把最突出的那條線抓出來）")
+            ev = lead_from(stems["other"], "E3")
+            if len(ev) >= 8:
+                events["lead"] = ev
     else:
         tmp = outdir / "_mix.wav"
         sf.write(tmp, mix.T, 44100)
-        log("▶ 轉譜（不分軌）...")
-        ev = drop_harmonics(transcribe(str(tmp)))
+        log("▶ 轉譜（不分軌，只抓主旋律）...")
+        events["lead"] = lead_from(str(tmp), "C3")
         tmp.unlink()
-        amps = np.array([e[3] for e in ev]) if ev else np.array([0])
-        events["lead"] = skyline([e for e in ev if e[2] >= 58 and e[3] >= np.percentile(amps, 40)], True)
-        events["bass"] = skyline([e for e in ev if e[2] < 50], False)
 
     if not events:
         raise RuntimeError("沒有抓到任何音")
