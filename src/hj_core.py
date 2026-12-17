@@ -591,9 +591,17 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
                 events[pid] = ev
             else:
                 log("    音太少，略過")
-        if "lead" not in events and "other" in stems:
-            log("  （獨奏被分在管樂組裡，改用「主旋律追蹤」把最突出的那條線抓出來）")
-            ev = lead_from(stems["other"], "E3")
+        if "lead" not in events:
+            log("  （獨奏混在其他軌裡：去掉鼓和貝斯後，用「主旋律追蹤」抓最突出的那條線）")
+            mel_src = [stems[k] for k in ("other", "guitar", "piano", "vocals") if k in stems]
+            acc = None
+            for pth in mel_src:
+                y_, _ = sf.read(pth, dtype="float32")
+                acc = y_ if acc is None else acc + y_
+            os.makedirs(stemdir, exist_ok=True)
+            lead_wav = os.path.join(str(stemdir), "旋律樂器合併.wav")
+            sf.write(lead_wav, acc, 44100)
+            ev = lead_from(lead_wav, "E3")
             if len(ev) >= 8:
                 events["lead"] = ev
     else:
