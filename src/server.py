@@ -464,11 +464,12 @@ class H(BaseHTTPRequestHandler):
             else:
                 self._json({"ok": False}, 404)
         elif u.path == "/update":
-            if not S.update:
-                return self._json({"ok": False})
-            import updater
-            threading.Thread(target=updater.download_and_install, args=(S.update["url"],), daemon=True).start()
+            u = S.update
+            if not u or not u.get("ready"):
+                return self._json({"ok": False, "msg": "新版還在下載"})
             self._json({"ok": True})
+            import updater
+            threading.Timer(0.5, updater.install, args=(u["path"], True)).start()
         else:
             self.send_error(404)
 
@@ -534,13 +535,22 @@ def free_port():
 
 
 def check_update():
-    try:
-        import updater
-        r = updater.check()
-        if r:
-            S.update = {"version": r[0], "url": r[1], "notes": r[2]}
-    except Exception:
-        pass
+    """開程式就檢查，之後每小時一次；有新版就背景下載，下載好等關程式時自動裝"""
+    import updater
+    time.sleep(4)
+    while True:
+        try:
+            r = updater.check()
+            if r and not (S.update and S.update.get("ready") and S.update["version"] == r[0]):
+                ver, url, notes = r
+                S.update = {"version": ver, "notes": notes, "ready": False, "pct": 0}
+                flog(f"有新版 v{ver}，背景下載中")
+                path = updater.download(url, ver, progress=lambda p: S.update.__setitem__("pct", round(p * 100)))
+                S.update.update(ready=True, path=str(path), pct=100)
+                flog(f"新版 v{ver} 下載好了：{path}")
+        except Exception as e:
+            flog(f"檢查更新失敗：{e}")
+        time.sleep(3600)
 
 
 def watchdog():
@@ -550,6 +560,13 @@ def watchdog():
         time.sleep(3)
         idle = time.time() - S.last_ping
         if (S.pinged and idle > 20) or (not S.pinged and time.time() - start > 90):
+            if S.running:          # 還在扒譜就等它做完
+                continue
+            u = S.update
+            if u and u.get("ready") and u.get("path"):
+                flog(f"關閉程式，自動安裝新版 v{u['version']}")
+                import updater
+                updater.install(u["path"], relaunch=False)
             os._exit(0)
 
 

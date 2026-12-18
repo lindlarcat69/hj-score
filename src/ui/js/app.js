@@ -51,11 +51,17 @@ document.addEventListener("click", e => {
 fetch("/info").then(r => r.json()).then(d => { $("#ver").textContent = "v" + d.version; showUpdate(d.update); });
 setInterval(() => fetch("/ping").catch(() => {}), 3000); fetch("/ping");
 function showUpdate(u) {
-  if (!u) return; const e = $("#upd"); e.style.display = "inline-block";
-  e.innerHTML = `有新版 v${u.version} <button class="btn" style="height:24px;margin-left:6px">更新</button>`;
-  e.querySelector("button").onclick = () => { fetch("/update", { method: "POST" }); e.textContent = "下載新版中，好了會自動重開…"; };
+  const e = $("#upd");
+  if (!u) { e.style.display = "none"; return; }
+  e.style.display = "inline-block";
+  if (!u.ready) { e.innerHTML = `新版 v${u.version} 下載中 ${u.pct || 0}%…`; return; }
+  e.innerHTML = `新版 v${u.version} 下載好了，關掉程式會自動更新 <button class="btn" style="height:24px;margin-left:6px">現在更新</button>`;
+  e.querySelector("button").onclick = async () => {
+    const r = await (await fetch("/update", { method: "POST" })).json();
+    e.textContent = r.ok ? "安裝新版中，好了會自動打開…" : (r.msg || "還不能更新");
+  };
 }
-setTimeout(() => fetch("/info").then(r => r.json()).then(d => showUpdate(d.update)), 8000);
+setInterval(() => fetch("/info").then(r => r.json()).then(d => showUpdate(d.update)).catch(() => {}), 10000);
 
 // ------------------------------------------------------------ 設定
 document.querySelectorAll("#settings .seg").forEach(seg => seg.querySelectorAll("button").forEach(b => b.onclick = () => {

@@ -36,4 +36,11 @@ Name: "{group}\HJ扒譜"; Filename: "{app}\HJScore.exe"
 Name: "{userdesktop}\HJ扒譜"; Filename: "{app}\HJScore.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\HJScore.exe"; Description: "開啟 HJ扒譜"; Flags: nowait postinstall
+Filename: "{app}\HJScore.exe"; Description: "開啟 HJ扒譜"; Flags: nowait postinstall; Check: ShouldLaunch
+
+[Code]
+function ShouldLaunch: Boolean;
+begin
+  { 自己點安裝檔：照常問要不要打開；自動更新：「現在更新」才重開，關程式時更新就不打開 }
+  Result := (not WizardSilent) or (ExpandConstant('{param:relaunch|0}') = '1');
+end;
