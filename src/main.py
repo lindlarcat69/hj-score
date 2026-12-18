@@ -29,14 +29,16 @@ def selftest(outdir):
         import hj_core
         from music21 import converter
         paths, truth = synth.make(str(out / "synth"))
-        _, files = hj_core.run(str(out / "synth" / "mix.wav"), outdir=str(out / "result"),
-                               log=lambda m: print(m, flush=True), pdf=False,
-                               separate_on=os.environ.get("HJ_NOSEP") != "1")
-        lead = [v for k, v in files.items() if "Trumpet" in k][0]
+        outdir, files = hj_core.run(str(out / "synth" / "mix.wav"), outdir=str(out / "result"),
+                                    log=lambda m: print(m, flush=True), pdf=False,
+                                    separate_on=os.environ.get("HJ_NOSEP") != "1")
         import scoring
-        s = converter.parse(lead)
-        got = [(float(n.getOffsetInHierarchy(s)), n.pitch.midi - 2) for n in s.flatten().notes]
-        result = dict(ok=True, files=list(files), **scoring.score(got, [(o, m) for o, l, m in truth]))
+        proj = json.loads((Path(outdir) / "project.json").read_text(encoding="utf-8"))
+        lead = next(p for p in proj["parts"] if p["id"] == "lead")
+        g = proj["grid"]
+        got = [(n["a"] / g, n["p"][0]) for n in lead["notes"]]
+        result = dict(ok=True, files=list(files), meter=proj["beats"], chords=len(proj["chords"]),
+                      **scoring.score(got, [(o, m) for o, l, m in truth]))
     except Exception:
         result["error"] = traceback.format_exc()
     (out / "selftest.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")

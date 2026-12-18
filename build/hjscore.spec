@@ -13,7 +13,7 @@ datas += [d for d in collect_data_files("music21") if os.sep + "corpus" + os.sep
 binaries = collect_dynamic_libs("imageio_ffmpeg") + collect_dynamic_libs("verovio")
 hidden = (collect_submodules("music21")
           + collect_submodules("demucs") + collect_submodules("basic_pitch")
-          + collect_submodules("yt_dlp") + ["server", "ytdl", "updater", "scoring", "synth"]
+          + collect_submodules("yt_dlp") + ["server", "ytdl", "updater", "scoring", "synth", "analysis", "project"]
           + ["sklearn.utils._typedefs", "scipy.special._cdflib", "resampy", "mir_eval", "pretty_midi"])
 
 a = Analysis([os.path.join(ROOT, "src", "main.py")],

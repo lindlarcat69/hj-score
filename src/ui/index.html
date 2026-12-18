@@ -3,109 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>HJ扒譜</title>
-<style>
-:root{
-  --bg:#17161f; --bg2:#201f2b; --bg3:#2a2937; --line:#34334a; --txt:#ecebf3; --dim:#9a98ad;
-  --paper:#fbf7ee; --ink:#1d1c24; --acc:#ff9f1c; --acc2:#ffbf5c; --ok:#4cd27a; --err:#ff6262;
-  --lead:#ff6b6b; --other:#4dabf7; --guitar:#ffd43b; --piano:#b197fc; --bass:#51cf66;
-}
-*{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
-  font-family:"Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans TC","PingFang TC",sans-serif;overflow:hidden}
-button{font-family:inherit;cursor:pointer}
-#app{display:grid;grid-template-rows:auto auto 1fr auto;grid-template-columns:minmax(0,1fr);height:100vh;width:100vw}
-
-/* ---------- 上方 ---------- */
-header{min-width:0;display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--bg2);border-bottom:1px solid var(--line)}
-.logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:18px;letter-spacing:1px;white-space:nowrap}
-.logo i{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--acc);color:#1a1205;font-style:normal;font-size:17px}
-.logo small{font-weight:500;color:var(--dim);font-size:11px;letter-spacing:0}
-.inbox{flex:1;display:flex;align-items:center;background:var(--bg);border:1.5px solid var(--line);border-radius:10px;padding:0 6px 0 12px;height:42px;transition:border-color .15s}
-.inbox:focus-within,.inbox.drag{border-color:var(--acc)}
-.inbox span{font-size:16px;opacity:.7;margin-right:8px}
-.inbox input{flex:1;background:none;border:0;outline:0;color:var(--txt);font-size:14px;font-family:inherit;min-width:0}
-.inbox input::placeholder{color:#6f6d82}
-.btn{height:34px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg3);color:var(--txt);font-size:13px;white-space:nowrap}
-.btn:hover{border-color:#55536e}
-.go{flex:none;height:42px;padding:0 22px;border-radius:10px;border:0;background:var(--acc);color:#1a1205;font-weight:800;font-size:15px;box-shadow:0 4px 18px #ff9f1c33}
-.go:hover{background:var(--acc2)}
-.go:disabled{background:#4a4858;color:#8d8ba0;box-shadow:none;cursor:default}
-.icon{flex:none;width:42px;height:42px;border-radius:10px;border:1px solid var(--line);background:var(--bg3);color:var(--txt);font-size:18px}
-.icon.on{border-color:var(--acc);color:var(--acc)}
-
-#settings{position:absolute;right:16px;top:64px;width:340px;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:14px 16px;z-index:20;box-shadow:0 16px 40px #0008;display:none}
-#settings.show{display:block}
-#settings h4{margin:2px 0 10px;font-size:13px;color:var(--dim);font-weight:600}
-.row{display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px}
-.row label{width:76px;color:var(--dim)}
-.row input[type=text]{width:72px;height:30px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--txt);padding:0 8px;font-family:inherit}
-.seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.seg button{border:0;background:none;color:var(--dim);padding:6px 10px;font-size:12px}
-.seg button.on{background:var(--bg3);color:var(--txt);box-shadow:inset 0 -2px 0 var(--acc)}
-.hint{font-size:11px;color:#77758a;margin-top:6px;line-height:1.5}
-
-/* ---------- 步驟 ---------- */
-#steps{display:flex;gap:6px;padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--line);align-items:center;overflow-x:auto}
-.step{display:flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:12px;color:#6f6d82;border:1px solid var(--line);white-space:nowrap}
-.step b{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--bg3);font-size:10px}
-.step.now{color:var(--txt);border-color:var(--acc);background:#ff9f1c14}
-.step.now b{background:var(--acc);color:#1a1205;animation:pulse 1s infinite}
-.step.done{color:var(--ok);border-color:#2c5a3c}
-.step.done b{background:var(--ok);color:#0e2416}
-.arrow{color:#4a4858;font-size:11px}
-#meta{margin-left:auto;font-size:12px;color:var(--dim);white-space:nowrap}
-@keyframes pulse{50%{transform:scale(1.25)}}
-
-/* ---------- 中間：譜 + 鋼琴捲軸 ---------- */
-main{display:grid;grid-template-rows:1fr 210px;min-height:0}
-#paper{position:relative;background:var(--paper);color:var(--ink);overflow:auto;scroll-behavior:smooth}
-#paperHead{position:sticky;top:0;z-index:5;background:var(--paper);padding:14px 22px 10px;box-shadow:0 6px 10px -6px #0000001a}
-.chip{display:inline-block;background:#e9e3f7;color:#4a3d7a;font-weight:800;font-size:12px;padding:3px 9px;border-radius:5px}
-#sub{color:#e8890c;font-weight:800;font-size:15px;margin-top:6px;min-height:20px}
-#title{font-size:28px;font-weight:900;margin-top:2px;letter-spacing:.5px}
-#counter{font-size:11px;color:#8a8577;margin-top:3px}
-#score{padding:10px 18px 60px;position:relative;max-width:1400px;margin:0 auto}
-#score svg{width:100%;height:auto;display:block}
-#score .note,#score .rest{transition:opacity .25s, transform .25s}
-#score.writing .note{opacity:0}
-#score.writing .note.on{opacity:1}
-#score.writing .beam>polygon{opacity:0;transition:opacity .25s}
-#score.writing .beam.on>polygon{opacity:1}
-#score.writing .ledgerLines{opacity:0}
-#score .ledgerLines{transition:opacity .6s}
-#score.writing .chord>.stem,#score.writing .chord>.flag{opacity:0;transition:opacity .25s}
-#score.writing .chord.on>.stem,#score.writing .chord.on>.flag{opacity:1}
-#score .note.hot use{fill:#e8590c}
-#empty{position:absolute;inset:110px 0 0 0;display:grid;place-items:center;color:#b3ad9c;text-align:center;font-size:14px;line-height:1.9;pointer-events:none}
-#empty .big{font-size:46px;opacity:.5}
-.tag{position:absolute;z-index:6;font-size:11px;font-weight:800;padding:2px 7px;border-radius:5px;color:#16151d;white-space:nowrap;
-  transition:left .18s ease-out, top .18s ease-out, opacity .3s;box-shadow:0 2px 6px #0003;pointer-events:none}
-.tag:before{content:"";position:absolute;left:-7px;top:3px;border:6px solid transparent;border-right-color:inherit;border-right-width:7px;border-left:0}
-.tag .cur{display:inline-block;width:0;height:0;border-left:6px solid #16151d;border-top:4px solid transparent;border-bottom:4px solid transparent;margin-right:4px;transform:rotate(-25deg)}
-
-#roll{position:relative;background:#13121a;border-top:1px solid var(--line)}
-#roll canvas{position:absolute;inset:0;width:100%;height:100%}
-#legend{position:absolute;right:10px;top:8px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:70%}
-.lg{font-size:11px;padding:2px 8px;border-radius:5px;background:#26253a;color:var(--txt);display:flex;align-items:center;gap:5px;opacity:.35;transition:opacity .3s}
-.lg.on{opacity:1}
-.lg i{width:9px;height:9px;border-radius:2px;display:inline-block}
-#rollLabel{position:absolute;left:44px;top:8px;font-size:11px;color:var(--dim)}
-
-/* ---------- 下方 ---------- */
-footer{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--bg2);border-top:1px solid var(--line);min-height:56px}
-#status{flex:1;min-width:0;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#status b{color:var(--txt)}
-.bar{width:180px;height:6px;border-radius:9px;background:var(--bg3);overflow:hidden;display:none}
-.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .3s}
-#doneBtns{display:none;gap:8px}
-#doneBtns .btn.main{background:var(--acc);color:#1a1205;border-color:var(--acc);font-weight:800}
-#logBox{position:absolute;left:16px;right:16px;bottom:64px;height:260px;background:#0e0d14f2;border:1px solid var(--line);border-radius:12px;
-  font:12px/1.55 Consolas,"Cascadia Mono",monospace;color:#c9c7d6;padding:10px 12px;overflow:auto;white-space:pre-wrap;display:none;z-index:30}
-#logBox.show{display:block}
-#toast{position:fixed;left:50%;top:76px;transform:translateX(-50%);background:var(--err);color:#fff;padding:9px 16px;border-radius:9px;font-size:13px;display:none;z-index:40;max-width:70%}
-#upd{display:none;background:#2b2440;border:1px solid #5b4a99;color:#d9cffc;border-radius:8px;padding:4px 10px;font-size:12px}
-#drop{position:fixed;inset:0;background:#ff9f1c22;border:3px dashed var(--acc);display:none;place-items:center;font-size:26px;font-weight:900;color:var(--acc);z-index:50}
-</style>
+<link rel="stylesheet" href="/ui/app.css">
 </head>
 <body>
 <div id="app">
@@ -113,264 +11,146 @@ footer{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var
     <div class="logo"><i>♪</i><div>HJ扒譜<br><small id="ver"></small></div></div>
     <div class="inbox" id="inbox">
       <span>🎵</span>
-      <input id="inp" placeholder="貼 YouTube / IG 網址，或按「選檔案」，也可以把音檔拖進來" autocomplete="off" spellcheck="false">
+      <input id="inp" placeholder="貼 YouTube / IG 網址（很多個用空白隔開），或按「選檔案」，也可以把音檔拖進來" autocomplete="off" spellcheck="false">
       <button class="btn" id="pick">選檔案</button>
     </div>
-    <button class="icon" id="gear" title="設定">⚙</button>
+    <button class="icon" id="gear" title="扒譜設定">⚙</button>
     <button class="go" id="go">開始扒譜</button>
   </header>
 
-  <div id="settings">
+  <div id="settings" class="pop">
     <h4>扒譜設定</h4>
     <div class="row"><label>分樂器</label>
       <div class="seg" data-k="separate"><button data-v="1" class="on">AI 自動分</button><button data-v="0">不分（單一樂器）</button></div></div>
     <div class="row"><label>節奏</label>
       <div class="seg" data-k="grid"><button data-v="2" class="on">簡化 8分</button><button data-v="4">細 16分</button></div></div>
     <div class="row"><label>拍號</label>
-      <div class="seg" data-k="beats"><button data-v="4" class="on">4/4</button><button data-v="3">3/4</button><button data-v="2">2/4</button></div></div>
+      <div class="seg" data-k="beats"><button data-v="0" class="on">自動</button><button data-v="4">4/4</button><button data-v="3">3/4</button><button data-v="2">2/4</button></div></div>
     <div class="row"><label>速度 BPM</label><input type="text" id="bpm" placeholder="自動"></div>
     <div class="row"><label>只扒一段</label><input type="text" id="t0" placeholder="0:00"> 到 <input type="text" id="t1" placeholder="結尾"></div>
-    <div class="hint">・速度空白＝自動跟著拍子走，自由速度的抒情曲也可以<br>・秒數可以打 1:20 或 80</div>
+    <div class="hint">・速度空白＝自動跟著拍子走，自由速度的抒情曲也可以<br>・秒數可以打 1:20 或 80<br>・一次選很多首會排隊，一首一首做</div>
   </div>
 
-  <div id="steps"></div>
+  <div id="body">
+    <aside id="side">
+      <button class="btn wide" id="newBlank">＋ 空白樂譜</button>
+      <div class="sideh">歌曲清單</div>
+      <div id="lib"></div>
+    </aside>
 
-  <main>
-    <section id="paper">
-      <div id="paperHead">
-        <span class="chip">HJ扒譜</span>
-        <div id="sub">準備好了</div>
-        <div id="title">丟一首歌進來吧</div>
-        <div id="counter"></div>
+    <!-- ========== 扒譜中畫面 ========== -->
+    <section id="proc" class="view show">
+      <div id="steps"></div>
+      <div id="procMain">
+        <section id="paper">
+          <div id="paperHead">
+            <span class="chip">HJ扒譜</span>
+            <div id="sub">準備好了</div>
+            <div id="title">丟一首歌進來吧</div>
+            <div id="counter"></div>
+          </div>
+          <div id="empty"><div><div class="big">𝄞</div>貼網址或選音檔 → 按「開始扒譜」<br>扒好的歌會出現在左邊清單，點進去可以播放、練習、改譜</div></div>
+        </section>
+        <section id="roll">
+          <canvas id="cv"></canvas>
+          <div id="rollLabel">鋼琴捲軸</div>
+          <div id="legend"></div>
+        </section>
       </div>
-      <div id="score"></div>
-      <div id="empty"><div><div class="big">𝄞</div>貼網址或選音檔 → 按「開始扒譜」<br>音符會一個一個寫在這裡</div></div>
     </section>
-    <section id="roll">
-      <canvas id="cv"></canvas>
-      <div id="rollLabel">鋼琴捲軸</div>
-      <div id="legend"></div>
+
+    <!-- ========== 編輯 / 練習畫面 ========== -->
+    <section id="ed" class="view">
+      <div class="tb tb1">
+        <button class="tbtn big" id="playBtn" title="播放 / 暫停（空白鍵）">▶</button>
+        <button class="tbtn" id="backBtn" title="回到開頭">⏮</button>
+        <span class="time"><b id="tNow">0:00</b> / <span id="tDur">0:00</span></span>
+        <input type="range" id="seek" min="0" max="1000" value="0">
+        <span class="lbl">速度</span>
+        <button class="tbtn" id="spdDown">−</button><b id="spdLbl">100%</b><button class="tbtn" id="spdUp">＋</button>
+        <button class="tbtn" id="aBtn" title="設起點（[ 鍵）">A</button><button class="tbtn" id="bBtn" title="設終點（] 鍵）">B</button>
+        <button class="tbtn" id="abBtn" title="取消重複">⟲ 取消</button><span id="abLbl" class="lbl"></span>
+        <span class="sp"></span>
+        <div class="seg small"><button id="modeMix" class="on">原曲</button><button id="modeStems">分軌</button></div>
+        <button class="tbtn accent" id="minusOne" title="把獨奏那軌關掉，只留伴奏">🎺 去掉獨奏</button>
+        <button class="tbtn" id="mixBtn">混音 ▾</button>
+        <label class="chk"><input type="checkbox" id="chkFollow" checked> 跟著捲</label>
+      </div>
+      <div class="tb tb2">
+        <b id="edTitle" class="ttl"></b>
+        <span class="lbl">移調</span><button class="tbtn" id="trDown">♭</button><b id="keyLbl"></b><button class="tbtn" id="trUp">♯</button><span id="trLbl" class="lbl"></span>
+        <span id="meterLbl" class="lbl"></span>
+        <button class="tbtn" id="partsBtn">聲部 / 樂器 ▾</button>
+        <div class="seg small"><button id="vScore" class="on">五線譜</button><button id="vChart">和弦表</button></div>
+        <label class="chk"><input type="checkbox" id="chkChords" checked> 和弦</label>
+        <label class="chk"><input type="checkbox" id="chkConf" checked> 標出沒把握的音</label>
+        <span class="sp"></span>
+        <button class="tbtn" id="undoBtn" title="復原 Ctrl+Z">↶</button><button class="tbtn" id="redoBtn" title="重做 Ctrl+Y">↷</button>
+        <button class="tbtn" id="revertBtn">還原 AI 結果</button>
+        <button class="tbtn" id="expBtn">匯出 ▾</button>
+        <span id="saveState" class="lbl">已存檔 ✓</span>
+      </div>
+      <div id="editBar">
+        <span id="selInfo">點譜上的音符或休止符就可以改</span>
+        <span class="grp">
+          <button class="kb" data-deg="1">1</button><button class="kb" data-deg="2">2</button><button class="kb" data-deg="3">3</button><button class="kb" data-deg="4">4</button><button class="kb" data-deg="5">5</button><button class="kb" data-deg="6">6</button><button class="kb" data-deg="7">7</button>
+          <button class="kb" id="delBtn" title="刪掉（0 / Delete）">0 休止</button>
+        </span>
+        <span class="grp">
+          <button class="kb" data-shift="1" title="升半音 ↑">♯</button><button class="kb" data-shift="-1" title="降半音 ↓">♭</button>
+          <button class="kb" data-shift="12" title="高八度 Shift+↑">8va↑</button><button class="kb" data-shift="-12" title="低八度 Shift+↓">8va↓</button>
+        </span>
+        <span class="grp">
+          <button class="kb" data-dur="16" title="16分（Z）">16分</button><button class="kb" data-dur="8" title="8分（X）">8分</button><button class="kb on" data-dur="4" title="4分（C）">4分</button><button class="kb" data-dur="2" title="2分（V）">2分</button><button class="kb" data-dur="1" title="全音符（B）">全</button><button class="kb" id="dotBtn" title="附點（.）">附點</button>
+        </span>
+        <span class="grp">
+          <button class="kb" id="splitBtn" title="拆開（S）">拆開</button><button class="kb" id="mergeBtn" title="跟下一個合併（M）">合併</button>
+          <button class="kb" id="chordAdd">＋和弦</button><button class="kb" id="secAdd">＋段落</button><button class="kb" id="barsAdd">＋4小節</button>
+          <button class="kb" id="playHere" title="從這裡播（Alt+點）">⏵ 從這裡播</button>
+        </span>
+      </div>
+      <div id="chordStrip"></div>
+      <section id="edPaper">
+        <div id="edScore"></div>
+        <div id="writeTag" class="tag">✍ AI <span id="writeCount"></span></div>
+      </section>
+      <div class="hintbar">快捷鍵：空白 播放　1~7 音級（首調）　↑↓ 半音　Shift+↑↓ 八度　Z X C V B 時值　. 附點　0/Delete 刪　S 拆　M 合併　[ ] A-B 段落　Ctrl+Z 復原　Ctrl+滾輪 縮放　點和弦、段落可以改</div>
     </section>
-  </main>
+  </div>
 
   <footer>
     <div id="status">等你丟歌進來</div>
     <div class="bar" id="bar"><i></i></div>
     <span id="upd"></span>
-    <div id="doneBtns">
-      <button class="btn main" data-open="樂譜預覽">看完整樂譜</button>
-      <button class="btn" data-open="PDF">開 PDF</button>
-      <button class="btn" data-open="dir">開資料夾</button>
-    </div>
     <button class="btn" id="logBtn">紀錄</button>
   </footer>
 </div>
+
+<div id="partsPop" class="pop"><h4>聲部 / 樂器</h4><div id="partsList"></div>
+  <div class="hint">・勾掉就不顯示；「只看這個」＝分譜<br>・樂器選 B♭ 小號、E♭ 薩克斯風…會自動移調記譜</div></div>
+<div id="mixPop" class="pop"><h4>混音（分軌模式）</h4><div id="noAudio" class="hint">這首沒有音檔（空白樂譜），只能聽譜的合成聲音</div><div id="mixer"></div>
+  <div class="hint">・「分軌」才能各自調音量；「原曲」就是原本的歌<br>・變速不會變調</div></div>
+<div id="expPop" class="pop menu"><h4>匯出（照目前顯示的聲部、移調）</h4>
+  <button class="mitem" data-exp="pdf">PDF（目前畫面的譜）</button>
+  <button class="mitem" data-exp="pdfparts">PDF（每個聲部各一份分譜）</button>
+  <button class="mitem" data-exp="musicxml">MusicXML（給 MuseScore）</button>
+  <button class="mitem" data-exp="midi">MIDI</button>
+  <button class="mitem" data-exp="mei">MEI</button>
+  <button class="mitem" id="openDir">開這首的資料夾</button>
+</div>
+<div id="blankPop" class="pop"><h4>空白樂譜</h4>
+  <div class="row"><label>曲名</label><input type="text" id="bkTitle" value="新的樂譜" style="width:180px"></div>
+  <div class="row"><label>調</label><select id="bkKey"></select><select id="bkMode"><option value="major">大調</option><option value="minor">小調</option></select></div>
+  <div class="row"><label>拍號</label><select id="bkBeats"><option>4</option><option>3</option><option>2</option></select>/4　速度 <input type="text" id="bkBpm" value="90"></div>
+  <div class="row"><label>小節數</label><input type="text" id="bkBars" value="16"></div>
+  <div class="row"><label>聲部</label><select id="bkParts">
+    <option value="tpt">B♭ 小號</option><option value="mel">旋律（C 調）</option><option value="band">小號＋鋼琴＋貝斯</option><option value="horns">小號、中音薩克斯、長號</option></select></div>
+  <button class="go" id="bkGo" style="height:36px;margin-top:6px">建立</button>
+</div>
 <div id="logBox"></div>
 <div id="toast"></div>
-<div id="drop">放開就開始讀這個檔案</div>
+<div id="drop">放開就加進來</div>
 
-<script>
-const $ = s => document.querySelector(s);
-const PARTS = {lead:["獨奏 小號","--lead"], other:["管樂組","--other"], guitar:["吉他","--guitar"], piano:["鋼琴","--piano"], bass:["貝斯","--bass"]};
-const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const STEPS = [["download","下載"],["load","讀音檔"],["separate","AI 分樂器"],["transcribe","抓音符"],["beat","對拍子"],["write","寫譜"],["done","完成"]];
-const opts = {separate:"1", grid:"2", beats:"4"};
-let uploaded = null, running = false, evIndex = 0, es = null;
-
-// ---------- 初始化 ----------
-fetch("/info").then(r=>r.json()).then(d=>{ $("#ver").textContent = "v"+d.version; showUpdate(d.update); });
-setInterval(()=>fetch("/ping").catch(()=>{}), 3000); fetch("/ping");
-function showUpdate(u){ if(!u) return; const e=$("#upd"); e.style.display="inline-block"; e.innerHTML=`有新版 v${u.version} <button class="btn" style="height:24px;margin-left:6px">更新</button>`;
-  e.querySelector("button").onclick=()=>{ fetch("/update",{method:"POST"}); e.textContent="下載新版中，好了會自動重開…"; }; }
-setTimeout(()=>fetch("/info").then(r=>r.json()).then(d=>showUpdate(d.update)), 8000);
-
-function drawSteps(cur, doneSet){
-  const el=$("#steps"); el.innerHTML="";
-  STEPS.filter(([k])=>k!=="download"||showDl).forEach(([k,n],i)=>{
-    if(i) el.insertAdjacentHTML("beforeend",'<span class="arrow">›</span>');
-    const cls = doneSet.has(k) ? "done" : (k===cur ? "now" : "");
-    el.insertAdjacentHTML("beforeend",`<div class="step ${cls}"><b>${doneSet.has(k)?"✓":i+1}</b>${n}</div>`);
-  });
-  el.insertAdjacentHTML("beforeend",'<div id="meta"></div>');
-}
-let stepNow=null, stepDone=new Set(), showDl=true; drawSteps(null, stepDone);
-function setStep(k){ if(stepNow && stepNow!==k) stepDone.add(stepNow); if(k==="done"){stepDone.add("done"); STEPS.forEach(s=>stepDone.add(s[0]));} stepNow=k; drawSteps(k, stepDone); }
-
-// ---------- 設定 ----------
-$("#gear").onclick=e=>{ $("#settings").classList.toggle("show"); $("#gear").classList.toggle("on"); e.stopPropagation(); };
-document.addEventListener("click",e=>{ if(!$("#settings").contains(e.target) && e.target!==$("#gear")){ $("#settings").classList.remove("show"); $("#gear").classList.remove("on"); }});
-document.querySelectorAll(".seg").forEach(seg=>seg.querySelectorAll("button").forEach(b=>b.onclick=()=>{
-  seg.querySelectorAll("button").forEach(x=>x.classList.remove("on")); b.classList.add("on"); opts[seg.dataset.k]=b.dataset.v; }));
-
-// ---------- 輸入 ----------
-$("#pick").onclick=async()=>{ const r=await (await fetch("/pick",{method:"POST"})).json(); if(r.path){ $("#inp").value=r.path; uploaded=null; } };
-$("#inp").addEventListener("input",()=>uploaded=null);
-$("#inp").addEventListener("keydown",e=>{ if(e.key==="Enter") start(); });
-let dragN=0;
-window.addEventListener("dragenter",e=>{e.preventDefault(); dragN++; $("#drop").style.display="grid";});
-window.addEventListener("dragleave",e=>{ if(--dragN<=0){ $("#drop").style.display="none"; dragN=0; }});
-window.addEventListener("dragover",e=>e.preventDefault());
-window.addEventListener("drop",async e=>{
-  e.preventDefault(); dragN=0; $("#drop").style.display="none";
-  const t=e.dataTransfer.getData("text"); if(t && /^https?:\/\//.test(t)){ $("#inp").value=t; return; }
-  const f=e.dataTransfer.files[0]; if(!f) return;
-  status(`讀取 <b>${f.name}</b>…`);
-  const r=await (await fetch("/upload",{method:"POST",headers:{"X-Name":encodeURIComponent(f.name)},body:f})).json();
-  $("#inp").value=f.name; uploaded=r.uploaded; status(`<b>${f.name}</b> 準備好了，按「開始扒譜」`);
-});
-function toast(m){ const t=$("#toast"); t.textContent=m; t.style.display="block"; clearTimeout(toast.t); toast.t=setTimeout(()=>t.style.display="none",5000); }
-function status(h){ $("#status").innerHTML=h; }
-function bar(p){ const b=$("#bar"); if(p==null){b.style.display="none";return;} b.style.display="block"; b.firstElementChild.style.width=p+"%"; }
-
-$("#go").onclick=()=>start();
-async function start(){
-  if(running) return;
-  const input = uploaded || $("#inp").value.trim();
-  if(!input){ toast("先貼網址或選一個檔案喔"); return; }
-  const body={input, uploaded, bpm:$("#bpm").value.trim(), start:$("#t0").value.trim(), end:$("#t1").value.trim(),
-    beats:+opts.beats, grid:+opts.grid, separate:opts.separate==="1"};
-  const r=await fetch("/start",{method:"POST",body:JSON.stringify(body)}); const d=await r.json();
-  if(!d.ok){ toast(d.msg||"開始失敗"); return; }
-  resetView(); running=true; $("#go").disabled=true; $("#go").textContent="扒譜中…";
-  connect(0);
-}
-
-// ---------- 事件 ----------
-function connect(from){
-  if(es) es.close();
-  es=new EventSource("/events?from="+from);
-  es.onmessage=m=>{ const d=JSON.parse(m.data); evIndex=d.i+1; handle(d.k,d.v); };
-}
-fetch("/info").then(r=>r.json()).then(d=>{ if(d.running){ running=true; $("#go").disabled=true; $("#go").textContent="扒譜中…"; resetView(); connect(0);} });
-
-const logBox=$("#logBox");
-$("#logBtn").onclick=()=>logBox.classList.toggle("show");
-function log(t){ logBox.textContent+=t+"\n"; logBox.scrollTop=1e9; }
-
-function handle(k,v){
-  if(k==="log"){ log(v); const t=String(v).trim(); if(t.startsWith("▶")||t.startsWith("  ")) status(t.replace("▶","").trim()); return; }
-  if(k==="stage"){ setStep(v.stage); bar(null);
-    const sub={download:"下載影片音訊中…",load:"讀取音檔中…",separate:"AI 正在把樂器一個一個分開…",transcribe:"AI 正在聽每個樂器的音…",beat:"對拍子、找調性…",write:"開始寫譜！",done:"寫好了 🎉"}[v.stage];
-    if(sub && !(writing && v.stage==="done")) $("#sub").textContent=sub; return; }
-  if(k==="progress"){ bar(v.pct); if(v.stage==="separate"){ sepPct=v.pct; status(`AI 分樂器中 <b>${Math.round(v.pct)}%</b>（CPU 比較慢，泡杯茶）`); drawRoll(); }
-    if(v.stage==="download") status(`下載中 <b>${Math.round(v.pct)}%</b>`); return; }
-  if(k==="wave"){ wave=v; $("#title").textContent=v.title; drawRoll(); return; }
-  if(k==="part"){ status(`聽 <b>${v.name}</b> 的音…`); legendOn(v.part, true); return; }
-  if(k==="notes"){ addNotes(v.part, v.notes); return; }
-  if(k==="beats"){ $("#meta").textContent=`調 ${v.key.replace("b","♭")}　♩≈${v.bpm}`; return; }
-  if(k==="score"){ writeScore(v); return; }
-  if(k==="done"){ finish(v); return; }
-  if(k==="error"){ running=false; $("#go").disabled=false; $("#go").textContent="開始扒譜"; bar(null);
-    status(`<span style="color:var(--err)" title="${String(v.msg).replace(/"/g,"'")}">出錯了：${String(v.msg).split("\n")[0]}</span>（詳細在「紀錄」）`); $("#sub").textContent="出了點問題"; logBox.classList.add("show"); }
-}
-
-function resetView(){
-  stepNow=null; stepDone=new Set(); showDl=$("#inp").value.includes("://"); drawSteps(null,stepDone);
-  $("#score").innerHTML=""; $("#score").className=""; document.querySelectorAll(".tag").forEach(t=>t.remove());
-  $("#empty").style.display="grid"; $("#empty").innerHTML='<div><div class="big">♫</div>AI 在聽歌，聽完就開始寫譜</div>';
-  $("#counter").textContent=""; $("#doneBtns").style.display="none"; logBox.textContent="";
-  roll=[]; wave=null; sepPct=0; drawRoll(); $("#legend").innerHTML=""; writing=false;
-}
-
-// ---------- 鋼琴捲軸 ----------
-const cv=$("#cv"), ctx=cv.getContext("2d");
-let roll=[], wave=null, sepPct=0, playX=null, rollAnim=null;
-function legendOn(part,on){
-  let e=document.querySelector(`.lg[data-p="${part}"]`);
-  if(!e){ e=document.createElement("div"); e.className="lg"; e.dataset.p=part;
-    e.innerHTML=`<i style="background:${css(PARTS[part][1])}"></i>${PARTS[part][0]}`; $("#legend").appendChild(e); }
-  e.classList.toggle("on",on);
-}
-function addNotes(part,notes){
-  legendOn(part,true);
-  const t0=performance.now(), dur=2200, maxT=wave?wave.dur:Math.max(...notes.map(n=>n[1]));
-  roll.push({part, notes, reveal:0});
-  const item=roll[roll.length-1];
-  cancelAnimationFrame(rollAnim);
-  const step=now=>{ const p=Math.min(1,(now-t0)/dur); item.reveal=p*maxT; playX=item.reveal; drawRoll();
-    if(p<1) rollAnim=requestAnimationFrame(step); else { playX=null; drawRoll(); } };
-  rollAnim=requestAnimationFrame(step);
-}
-function drawRoll(){
-  const r=cv.getBoundingClientRect(), dpr=devicePixelRatio||1;
-  cv.width=r.width*dpr; cv.height=r.height*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
-  const W=r.width, H=r.height, KX=34, top=30, bot=H-8;
-  ctx.clearRect(0,0,W,H);
-  const all=roll.flatMap(x=>x.notes.map(n=>n[2]));
-  let lo=all.length?Math.min(...all)-3:36, hi=all.length?Math.max(...all)+3:90; if(hi-lo<24){ const c=(hi+lo)/2; lo=c-12; hi=c+12; }
-  const dur=wave?wave.dur:(roll.length?Math.max(...roll.flatMap(x=>x.notes.map(n=>n[1]))):60);
-  const X=t=>KX+(t/dur)*(W-KX-10), Y=p=>bot-(p-lo)/(hi-lo)*(bot-top);
-  // 背景格線 + 鍵盤
-  for(let p=Math.ceil(lo);p<=hi;p++){ const blk=[1,3,6,8,10].includes(((p%12)+12)%12), y=Y(p);
-    ctx.fillStyle=blk?"#191825":"#1d1c2a"; ctx.fillRect(KX,y-(bot-top)/(hi-lo)/2,W-KX,(bot-top)/(hi-lo));
-    ctx.fillStyle=blk?"#2a2938":"#d9d7e3"; ctx.fillRect(4,y-(bot-top)/(hi-lo)/2+0.5,KX-8,Math.max(1,(bot-top)/(hi-lo)-1));
-    if(p%12===0){ ctx.fillStyle="#6f6d82"; ctx.font="9px sans-serif"; ctx.fillText("C"+(p/12-1),KX+3,y+3); } }
-  // 波形 + 分樂器進度
-  if(wave){ const n=wave.env.length, mid=top+ (bot-top)/2;
-    for(let i=0;i<n;i++){ const x=KX+i/n*(W-KX-10), h=wave.env[i]*(bot-top)*0.42, done=i/n*100<sepPct;
-      ctx.fillStyle= roll.length ? "#ffffff0a" : (done?"#ff9f1c55":"#ffffff16"); ctx.fillRect(x,mid-h,Math.max(1,(W-KX)/n-0.6),h*2); }
-    if(!roll.length && sepPct>0 && sepPct<100){ const x=KX+sepPct/100*(W-KX-10); ctx.fillStyle="#ff9f1c"; ctx.fillRect(x-1,top,2,bot-top); } }
-  // 音符
-  const nh=Math.max(3,(bot-top)/(hi-lo)-1);
-  roll.forEach(it=>{ ctx.fillStyle=css(PARTS[it.part][1]);
-    it.notes.forEach(([a,b,p])=>{ if(a>it.reveal) return; const x=X(a), w=Math.max(2,X(Math.min(b,it.reveal))-x);
-      ctx.globalAlpha=it.part==="lead"?1:0.8; ctx.beginPath(); ctx.roundRect(x,Y(p)-nh/2,w,nh,2); ctx.fill(); }); });
-  ctx.globalAlpha=1;
-  if(playX!=null){ ctx.fillStyle="#ff4d4d"; ctx.fillRect(X(playX)-1,top-6,2,bot-top+6); }
-}
-addEventListener("resize",drawRoll);
-
-// ---------- 寫譜動畫 ----------
-let writing=false;
-function staffColor(label){ for(const [k,[n,v]] of Object.entries(PARTS)){ if(label.includes(n.slice(0,2))||label.includes(n)) return css(v);} if(label.includes("Trumpet")) return css("--lead"); return "#ccc"; }
-function writeScore(v){
-  $("#empty").style.display="none";
-  const sc=$("#score"); sc.innerHTML=v.svgs.join(""); sc.classList.add("writing");
-  const order=v.order; let total=0; order.forEach(o=>total+=o[1].length);
-  const tags={}; v.staves.forEach((lb,i)=>{ const t=document.createElement("div"); t.className="tag"; t.style.background=staffColor(lb);
-    t.style.borderRightColor=staffColor(lb); t.style.opacity=0; t.innerHTML=`<span class="cur"></span>${lb.replace(" B♭ Trumpet"," 小號")}`; $("#paper").appendChild(t); tags[i]=t; });
-  const paper=$("#paper"); let k=0, shown=0;
-  const interval=Math.max(25, Math.min(160, 32000/Math.max(1,order.length)));
-  writing=true;
-  const tick=()=>{
-    if(!writing) return;
-    if(k>=order.length){ done(); return; }
-    document.querySelectorAll(".note.hot").forEach(n=>n.classList.remove("hot"));
-    const first=document.getElementById(order[k][1][0]);
-    const sys=first&&first.closest(".system");
-    if(sys){ const pb=paper.getBoundingClientRect(), hh=$("#paperHead").offsetHeight, sb=sys.getBoundingClientRect();
-      if(sb.top<pb.top+hh || sb.bottom>pb.bottom-10) paper.scrollTop+=sb.top-pb.top-hh-14; }
-    let lowest=null;
-    order[k][1].forEach(id=>{ const n=document.getElementById(id); if(!n) return; n.classList.add("on","hot"); shown++;
-      const bm=n.closest(".beam"); if(bm) bm.classList.add("on");
-      const ch=n.closest(".chord"); if(ch) ch.classList.add("on");
-      const st=n.closest(".staff"); const ms=st&&st.parentElement; const idx=ms?[...ms.querySelectorAll(":scope > .staff")].indexOf(st):-1;
-      const tg=tags[idx]; if(tg){ const b=n.getBoundingClientRect(), pb=paper.getBoundingClientRect();
-        tg.style.left=(b.right-pb.left+paper.scrollLeft+8)+"px"; tg.style.top=(b.top-pb.top+paper.scrollTop-4)+"px"; tg.style.opacity=1; }
-      const b=n.getBoundingClientRect(); if(!lowest||b.bottom>lowest.bottom) lowest=b; });
-    // 標籤：被擋住就先藏起來
-    const pb2=paper.getBoundingClientRect(), hh2=$("#paperHead").offsetHeight;
-    Object.values(tags).forEach(t=>{ const y=parseFloat(t.style.top)-paper.scrollTop; if(y<hh2-4||y>pb2.height-20) t.style.opacity=0; });
-    // 捲軸紅線跟著跑
-    if(wave){ const q=order[k][0], qmax=order[order.length-1][0]||1; playX=q/qmax*wave.dur; drawRoll(); }
-    $("#counter").textContent=`已經寫了 ${shown} / ${total} 個音`;
-    k++; setTimeout(tick, interval);
-  };
-  $("#sub").textContent="寫譜中…（可以拉上拉下看）";
-  setTimeout(tick, 400);
-  function done(){ writing=false; sc.classList.remove("writing"); document.querySelectorAll(".note.hot").forEach(n=>n.classList.remove("hot"));
-    Object.values(tags).forEach(t=>t.style.opacity=0); playX=null; drawRoll(); $("#sub").textContent="寫好了 🎉"; }
-}
-
-function finish(v){
-  running=false; $("#go").disabled=false; $("#go").textContent="再扒一首"; bar(null);
-  setStep("done");
-  status(`完成！檔案在 <b>${v.outdir}</b>`);
-  const db=$("#doneBtns"); db.style.display="flex";
-  db.querySelectorAll("[data-open]").forEach(b=>{ const w=b.dataset.open; b.style.display=(w==="dir"||v.files[w])?"":"none";
-    b.onclick=()=>fetch("/open",{method:"POST",body:JSON.stringify({what:w})}); });
-}
-drawRoll();
-</script>
+<script type="module" src="/ui/js/app.js"></script>
 </body>
 </html>

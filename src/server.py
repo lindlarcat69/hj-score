@@ -31,6 +31,9 @@ DOCS = Path.home() / "Documents" / "HJ扒譜"
 
 class State:
     def __init__(self):
+        self.queue = []           # 排隊的工作 [{jid, input, label, opts, status, project, msg, pct}]
+        self.qlock = threading.Lock()
+        self.current = None
         self.events = []          # 這次工作的所有事件（重新整理頁面可以補回來）
         self.cond = threading.Condition()
         self.running = False
@@ -69,10 +72,18 @@ class LogTap:
         pass
 
 
-def job(inp, opts):
+def job(inp, opts, jobrec=None):
     old = sys.stdout, sys.stderr
     sys.stdout = sys.stderr = LogTap()
     log = lambda m: S.emit("log", m)
+
+    def emit(k, v):
+        if jobrec is not None and k == "progress":
+            jobrec["pct"] = v.get("pct")
+            jobrec["stage"] = v.get("stage")
+        if jobrec is not None and k == "stage":
+            jobrec["stage"] = v.get("stage")
+        S.emit(k, v)
     try:
         title = None
         outdir = None
@@ -85,7 +96,9 @@ def job(inp, opts):
             log("▶ 下載網址的音訊...")
             dl = DOCS / "_下載"
             path, title = ytdl.download(inp, dl, log=log,
-                                        progress=lambda p: S.emit("progress", {"stage": "download", "pct": round(p * 100, 1)}))
+                                        progress=lambda p: emit("progress", {"stage": "download", "pct": round(p * 100, 1)}))
+            if jobrec is not None:
+                jobrec["label"] = title
             import hj_core
             outdir = DOCS / f"{hj_core.safe_name(title)}_譜"
             inp = path
@@ -93,16 +106,46 @@ def job(inp, opts):
         import hj_core
         outdir, files = hj_core.run(
             inp, outdir=str(outdir) if outdir else None, bpm=opts.get("bpm") or None,
-            beats=int(opts.get("beats") or 4), start=opts.get("start"), end=opts.get("end"),
+            beats=int(opts.get("beats") or 0), start=opts.get("start"), end=opts.get("end"),
             grid=int(opts.get("grid") or 2), separate_on=bool(opts.get("separate", True)),
-            pdf=True, log=log, emit=S.emit, title=title)
+            pdf=True, log=log, emit=emit, title=title, source=jobrec["input"] if jobrec else inp)
         S.files, S.outdir = files, outdir
+        if jobrec is not None:
+            jobrec["status"] = "done"
+            jobrec["project"] = next((v["id"] for k, v in S.events if k == "project"), None)
     except Exception as e:
         S.emit("log", traceback.format_exc())
         S.emit("error", {"msg": str(e)})
+        if jobrec is not None:
+            jobrec["status"] = "error"
+            jobrec["msg"] = str(e).split("\n")[0][:200]
     finally:
         sys.stdout, sys.stderr = old
-        S.running = False
+
+
+def runner():
+    """排隊的工作一首一首做"""
+    while True:
+        jr = None
+        with S.qlock:
+            for j in S.queue:
+                if j["status"] == "waiting":
+                    jr = j
+                    break
+            if jr:
+                jr["status"] = "running"
+                S.running = True
+                S.current = jr["jid"]
+        if not jr:
+            S.running = False
+            time.sleep(0.5)
+            continue
+        S.reset()
+        S.emit("job", {"jid": jr["jid"], "label": jr["label"], "input": jr["input"]})
+        S.files, S.outdir = {}, None
+        job(jr["input"], jr["opts"], jr)
+        S.emit("jobend", {"jid": jr["jid"], "status": jr["status"], "project": jr.get("project"), "msg": jr.get("msg")})
+        S.current = None
 
 
 def parse_secs(v):
@@ -121,10 +164,10 @@ def pick_file():
     root = tk.Tk()
     root.withdraw()
     root.attributes("-topmost", True)
-    p = filedialog.askopenfilename(parent=root, title="選音檔或影片", filetypes=[
+    p = filedialog.askopenfilenames(parent=root, title="選音檔或影片（可以一次選很多首）", filetypes=[
         ("音檔/影片", "*.mp3 *.wav *.m4a *.flac *.ogg *.mp4 *.mov *.aac *.webm *.mkv"), ("全部", "*.*")])
     root.destroy()
-    return p or ""
+    return list(p or [])
 
 
 # ------------------------------------------------------------------ HTTP
@@ -153,11 +196,43 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(b)
+        elif u.path.startswith("/ui/"):
+            rel = unquote(u.path[4:])
+            f = (UI / rel).resolve()
+            if UI.resolve() not in f.parents or not f.is_file():
+                return self.send_error(404)
+            ctype = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+                     ".json": "application/json", ".html": "text/html"}.get(f.suffix, "application/octet-stream")
+            b = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype + "; charset=utf-8" if ctype.startswith("text") else ctype)
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(b)
+        elif u.path == "/api/library":
+            import project
+            with S.qlock:
+                q = [dict(j) for j in S.queue if j["status"] in ("waiting", "running", "error")]
+            self._json({"items": project.library(), "queue": q})
+        elif u.path == "/api/project":
+            import project
+            pid = parse_qs(u.query).get("id", [""])[0]
+            try:
+                self._json(project.load(pid))
+            except Exception as e:
+                self._json({"error": str(e)}, 404)
+        elif u.path == "/api/project/ai":
+            import project
+            pid = parse_qs(u.query).get("id", [""])[0]
+            self._json(project.load_ai(pid) or {})
+        elif u.path == "/media":
+            return self._media(u)
         elif u.path == "/ping":
             S.last_ping, S.pinged = time.time(), True
             self._json({"ok": True, "running": S.running})
         elif u.path == "/info":
-            self._json({"version": VERSION, "running": S.running, "docs": str(DOCS), "update": S.update})
+            self._json({"version": VERSION, "running": S.running, "current": S.current, "docs": str(DOCS), "update": S.update})
         elif u.path == "/events":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -187,10 +262,64 @@ class H(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def _export(self):
+        d = json.loads(self._body() or b"{}")
+        try:
+            p = _export_impl(d)
+            if d.get("open", True):
+                try:
+                    os.startfile(p) if os.name == "nt" else None
+                except Exception:
+                    pass
+            self._json({"ok": True, "path": str(p)})
+        except Exception as e:
+            S.emit("log", traceback.format_exc())
+            self._json({"ok": False, "msg": str(e)}, 500)
+
+    def _media(self, u):
+        import project
+        q = parse_qs(u.query)
+        it = project.find(q.get("id", [""])[0])
+        if not it:
+            return self.send_error(404)
+        base = Path(it["outdir"]).resolve()
+        f = (base / q.get("f", [""])[0]).resolve()
+        if base not in f.parents or not f.is_file():
+            return self.send_error(404)
+        size = f.stat().st_size
+        rng = self.headers.get("Range")
+        start, end = 0, size - 1
+        if rng and rng.startswith("bytes="):
+            a, _, b = rng[6:].partition("-")
+            start = int(a) if a else max(0, size - int(b))
+            end = int(b) if (b and a) else size - 1
+            end = min(end, size - 1)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", "audio/mpeg" if f.suffix == ".mp3" else "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        try:
+            with open(f, "rb") as fh:
+                fh.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    b = fh.read(min(1 << 16, left))
+                    if not b:
+                        break
+                    self.wfile.write(b)
+                    left -= len(b)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+
     def do_POST(self):
         u = urlparse(self.path)
         if u.path == "/pick":
-            self._json({"path": pick_file()})
+            ps = pick_file()
+            self._json({"paths": ps, "path": ps[0] if ps else ""})
         elif u.path == "/upload":
             name = Path(unquote(self.headers.get("X-Name", "audio.mp3"))).name
             d = Path(tempfile.mkdtemp(prefix="hjscore_up_"))
@@ -198,27 +327,80 @@ class H(BaseHTTPRequestHandler):
             p.write_bytes(self._body())
             self._json({"path": str(p), "uploaded": str(p)})
         elif u.path == "/start":
-            if S.running:
-                return self._json({"ok": False, "msg": "還在扒上一首"}, 409)
             d = json.loads(self._body() or b"{}")
-            inp = (d.get("input") or "").strip().strip('"')
-            if "://" not in inp and not os.path.isfile(inp):
-                return self._json({"ok": False, "msg": "找不到這個檔案，或網址格式不對"}, 400)
+            inputs = d.get("inputs") or [d.get("input") or ""]
+            inputs = [x.strip().strip('"') for x in inputs if x and x.strip()]
+            if not inputs:
+                return self._json({"ok": False, "msg": "先貼網址或選檔案"}, 400)
+            for x in inputs:
+                if "://" not in x and not os.path.isfile(x):
+                    return self._json({"ok": False, "msg": f"找不到這個檔案：{x}"}, 400)
             try:
-                opts = {"bpm": float(d["bpm"]) if d.get("bpm") else None, "beats": d.get("beats", 4),
+                opts = {"bpm": float(d["bpm"]) if d.get("bpm") else None, "beats": d.get("beats", 0),
                         "grid": d.get("grid", 2), "separate": d.get("separate", True),
-                        "start": parse_secs(d.get("start")), "end": parse_secs(d.get("end")),
-                        "uploaded": d.get("uploaded")}
+                        "start": parse_secs(d.get("start")), "end": parse_secs(d.get("end"))}
             except ValueError:
                 return self._json({"ok": False, "msg": "BPM / 秒數要填數字"}, 400)
-            S.reset()
-            S.files, S.outdir, S.running = {}, None, True
-            threading.Thread(target=job, args=(inp, opts), daemon=True).start()
+            ups = d.get("uploaded") or {}
+            jids = []
+            with S.qlock:
+                for x in inputs:
+                    o = dict(opts)
+                    if x in ups or d.get("uploaded") == x:
+                        o["uploaded"] = x
+                    label = Path(x).stem if "://" not in x else x
+                    jid = f"j{int(time.time() * 1000) % 10**9}{len(S.queue)}"
+                    S.queue.append({"jid": jid, "input": x, "label": label, "opts": o, "status": "waiting"})
+                    jids.append(jid)
+            self._json({"ok": True, "jobs": jids})
+        elif u.path == "/api/queue/cancel":
+            d = json.loads(self._body() or b"{}")
+            with S.qlock:
+                S.queue = [j for j in S.queue if not (j["jid"] == d.get("jid") and j["status"] in ("waiting", "error"))]
             self._json({"ok": True})
+        elif u.path == "/api/project/save":
+            import project
+            d = json.loads(self._body() or b"{}")
+            try:
+                project.save(d["id"], d["project"])
+                self._json({"ok": True})
+            except Exception as e:
+                self._json({"ok": False, "msg": str(e)}, 400)
+        elif u.path == "/api/project/remove":
+            import project
+            d = json.loads(self._body() or b"{}")
+            project.lib_remove(d.get("id"))
+            self._json({"ok": True})
+        elif u.path == "/api/blank":
+            import project, uuid as _uuid
+            d = json.loads(self._body() or b"{}")
+            title = (d.get("title") or "未命名").strip()
+            safe = "".join("_" if c in '\\/:*?"<>|' else c for c in title)[:60] or "未命名"
+            outdir = DOCS / f"{safe}_譜"
+            if outdir.exists():
+                outdir = DOCS / f"{safe}_譜_{time.strftime('%m%d%H%M%S')}"
+            g = 4
+            parts = [{"id": f"p{i}", "name": p.get("name") or f"聲部{i+1}", "kind": p.get("kind", "melody"),
+                      "inst": p.get("inst", "c"), "notes": []} for i, p in enumerate(d.get("parts") or [{"name": "旋律"}])]
+            data = {"title": title, "grid": g, "beats": int(d.get("beats") or 4), "key": int(d.get("key") or 0),
+                    "mode": d.get("mode") or "major", "bpm": float(d.get("bpm") or 90), "transpose": 0,
+                    "minUnits": int(d.get("bars") or 16) * int(d.get("beats") or 4) * g,
+                    "parts": parts, "chords": [], "sections": [], "audio": {}, "beat_times": []}
+            pid = project.create(outdir, data)
+            self._json({"ok": True, "id": pid})
+        elif u.path == "/api/export":
+            return self._export()
         elif u.path == "/open":
             d = json.loads(self._body() or b"{}")
             what = d.get("what")
             target = S.outdir if what == "dir" else S.files.get(what)
+            if d.get("project"):
+                import project
+                it = project.find(d["project"])
+                base = Path(it["outdir"]) if it else None
+                target = str(base / d.get("path", "")) if base else None
+                if target and base.resolve() not in Path(target).resolve().parents and Path(target).resolve() != base.resolve():
+                    target = None
             if target and os.path.exists(target):
                 os.startfile(target) if os.name == "nt" else subprocess.Popen(["xdg-open", target])
                 self._json({"ok": True})
@@ -232,6 +414,45 @@ class H(BaseHTTPRequestHandler):
             self._json({"ok": True})
         else:
             self.send_error(404)
+
+
+def _export_impl(d):
+    import project, base64
+    it = project.find(d["id"])
+    if not it:
+        raise KeyError("找不到這首")
+    out = Path(it["outdir"]) / "匯出"
+    out.mkdir(parents=True, exist_ok=True)
+    name = "".join("_" if c in '\\/:*?"<>|' else c for c in d.get("name") or "樂譜")[:80]
+    kind = d["kind"]
+    if kind == "pdf":
+        css = ("@page{size:A4;margin:0}body{margin:0}.pg{width:210mm;height:296mm;overflow:hidden;break-after:page}"
+               ".pg:last-child{break-after:auto}.pg svg{width:210mm;height:296mm}")
+        html = ("<!DOCTYPE html><html><head><meta charset='utf-8'><style>" + css + "</style></head><body>"
+                + "".join(f"<div class='pg'>{svg}</div>" for svg in d["svgs"]) + "</body></html>")
+        hp = out / f"{name}.html"
+        hp.write_text(html, encoding="utf-8")
+        import hj_core
+        pdf = out / f"{name}.pdf"
+        ok = hj_core.html_to_pdf(hp, pdf)
+        hp.unlink(missing_ok=True)
+        if not ok:
+            raise RuntimeError("PDF 轉檔失敗（找不到 Edge）")
+        return pdf
+    if kind == "midi":
+        p = out / f"{name}.mid"
+        p.write_bytes(base64.b64decode(d["data"]))
+        return p
+    if kind == "mei":
+        p = out / f"{name}.mei"
+        p.write_text(d["data"], encoding="utf-8")
+        return p
+    if kind == "musicxml":
+        import hj_core
+        p = out / f"{name}.musicxml"
+        hj_core.export_musicxml(project.load(d["id"]), d.get("parts"), d.get("transpose", 0), p)
+        return p
+    raise ValueError("不支援的格式")
 
 
 # ------------------------------------------------------------------ 啟動
@@ -281,6 +502,7 @@ def launch(open_window=True, port=None):
     srv.daemon_threads = True
     url = f"http://127.0.0.1:{port}/"
     threading.Thread(target=check_update, daemon=True).start()
+    threading.Thread(target=runner, daemon=True).start()
     if open_window:
         threading.Thread(target=watchdog, daemon=True).start()
         edge = find_edge()

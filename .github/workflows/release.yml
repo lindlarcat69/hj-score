@@ -41,8 +41,7 @@ jobs:
         with:
           name: ci-test-output
           path: |
-            ci_out/result/*.html
-            ci_out/result/*.pdf
+            ci_out/result/project.json
             ci_out/ci_result.json
           retention-days: 7
       - name: 打包 exe

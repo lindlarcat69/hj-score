@@ -166,13 +166,16 @@ def melody_pyin(wav_path, low="E3", high="C7"):
             t0, t1 = t[st], t[min(i, n - 1)]
             if t1 - t0 >= 0.07:
                 amp = float(np.mean(e[st:i])) / (np.max(e) + 1e-9)
-                notes.append((float(t0), float(t1), int(cur), amp))
+                seg = r[st:i]
+                agree = float(np.mean(seg == cur)) if len(seg) else 0.0
+                conf = float(np.nanmean(prob[st:i])) * (0.5 + 0.5 * agree) if i > st else 0.0
+                notes.append((float(t0), float(t1), int(cur), amp, round(conf, 3)))
             cur, st = (None, i) if np.isnan(v) else (v, i)
     # 很短的縫補起來
     out = []
     for nt in notes:
         if out and nt[0] - out[-1][1] < 0.05:
-            out[-1] = (out[-1][0], nt[0], out[-1][2], out[-1][3])
+            out[-1] = (out[-1][0], nt[0]) + tuple(out[-1][2:])
         out.append(nt)
     return out
 
@@ -181,12 +184,12 @@ def octave_fix(mel, bp_events):
     """主旋律追蹤偶爾差一個八度：拿 basic-pitch 的結果對照。
     看哪個八度有「跟這個音同時起音、而且夠大聲」的音（伴奏長音不算）"""
     out = []
-    for s0, e0, p, a in mel:
+    for s0, e0, p, a, *rest in mel:
         dur = e0 - s0
 
         def support(q):
             best = 0.0
-            for s1, e1, p1, a1 in bp_events:
+            for s1, e1, p1, a1, *_ in bp_events:
                 if p1 != q:
                     continue
                 ov = min(e0, e1) - max(s0, s1)
@@ -199,7 +202,8 @@ def octave_fix(mel, bp_events):
         best = max(cands, key=cands.get)
         if best != p and cands[best] > 1.2 * cands[p] + 1e-6:
             p = best
-        out.append((s0, e0, p, a))
+            rest = [round(rest[0] * 0.8, 3)] if rest else rest
+        out.append((s0, e0, p, a, *rest))
     return out
 
 
@@ -223,19 +227,19 @@ def lead_from(wav, low):
 def skyline(events, highest=True):
     ev = sorted(events, key=lambda e: (e[0], -e[2] if highest else e[2]))
     out = []
-    for s, e, p, a in ev:
+    for s, e, p, a, *rc in ev:
         if out and s < out[-1][1] - 0.03:
-            ps, pe, pp, pa = out[-1]
+            ps, pe, pp, pa, *prc = out[-1]
             better = (p > pp) if highest else (p < pp)
             if s - ps < 0.06:
                 if better:
-                    out[-1] = (ps, max(e, pe), p, a)
+                    out[-1] = (ps, max(e, pe), p, a, *rc)
                 continue
             if better or a > pa * 1.5:
-                out[-1] = (ps, s, pp, pa)
-                out.append((s, e, p, a))
+                out[-1] = (ps, s, pp, pa, *prc)
+                out.append((s, e, p, a, *rc))
             continue
-        out.append((s, e, p, a))
+        out.append((s, e, p, a, *rc))
     return [n for n in out if n[1] - n[0] > 0.04]
 
 
@@ -246,9 +250,9 @@ def drop_harmonics(events):
     """去掉泛音假音：同時有一個低八度/十二度…而且比較大聲的音，就是泛音"""
     ev = sorted(events)
     keep = []
-    for i, (s, e, p, a) in enumerate(ev):
+    for i, (s, e, p, a, *_) in enumerate(ev):
         fake = False
-        for s2, e2, p2, a2 in ev[max(0, i - 40): i + 40]:
+        for s2, e2, p2, a2, *_ in ev[max(0, i - 40): i + 40]:
             d = p - p2
             if d in HARMONICS or (d > 0 and any(abs(d - h) <= 0 for h in HARMONICS)):
                 ov = min(e, e2) - max(s, s2)
@@ -263,17 +267,17 @@ def drop_harmonics(events):
 def clean_mono(ev, key_pcs=None):
     """顫音/滑音切碎的短音併回去"""
     out = []
-    for s, e, p, a in sorted(ev):
+    for s, e, p, a, *rc in sorted(ev):
         if out:
-            ps, pe, pp, pa = out[-1]
+            ps, pe, pp, pa, *prc = out[-1]
             gap = s - pe
             if p == pp and gap < 0.12:
-                out[-1] = (ps, max(e, pe), pp, max(a, pa)); continue
+                out[-1] = (ps, max(e, pe), pp, max(a, pa), *prc); continue
             if e - s < 0.12 and abs(p - pp) <= 1 and gap < 0.08:
-                out[-1] = (ps, max(e, pe), pp, pa); continue
+                out[-1] = (ps, max(e, pe), pp, pa, *prc); continue
             if key_pcs is not None and p % 12 not in key_pcs and e - s < 0.1 and a < pa:
                 continue
-        out.append((s, e, p, a))
+        out.append((s, e, p, a, *rc))
     res = []
     for i, n in enumerate(out):
         if i + 1 < len(out) and n[1] - n[0] < 0.08 and abs(n[2] - out[i + 1][2]) <= 1:
@@ -289,7 +293,7 @@ def scale_pcs(key_pc, mode):
 
 def estimate_key(events):
     s = stream.Stream()
-    for st, e, p, a in sorted(events, key=lambda x: -x[3])[:3000]:
+    for st, e, p, a, *_ in sorted(events, key=lambda x: -x[3])[:3000]:
         s.append(note.Note(p, quarterLength=max(0.25, min(4, (e - st) * 2))))
     k = s.analyze("key")
     return k.tonic.pitchClass, k.mode
@@ -335,12 +339,13 @@ def beat_track(y, sr):
 def quantize(events, grid, g=2, mono=False, max_poly=4, shift_beats=0.0):
     """回傳 [(起點格, 長度格, [midi])]，g=每拍幾格"""
     groups = {}
-    for s, e, p, a in events:
+    for s, e, p, a, *rc in events:
         a_ = int(round((grid.pos(s) - shift_beats) * g))
         b_ = max(a_ + 1, int(round((grid.pos(e) - shift_beats) * g)))
         if a_ < 0:
             continue
-        groups.setdefault(a_, []).append((p, b_, a))
+        conf = rc[0] if rc else min(1.0, a * 1.6)
+        groups.setdefault(a_, []).append((p, b_, a, conf))
     on = sorted(groups)
     seq = []
     for i, a_ in enumerate(on):
@@ -350,7 +355,7 @@ def quantize(events, grid, g=2, mono=False, max_poly=4, shift_beats=0.0):
         end = min(end, nxt)
         if 0 < nxt - end <= 1:
             end = nxt
-        seq.append((a_, end - a_, sorted({x[0] for x in gg})))
+        seq.append((a_, end - a_, sorted({x[0] for x in gg}), round(min(x[3] for x in gg), 3)))
     return seq
 
 
@@ -398,7 +403,7 @@ def _fill(part, seq, g, written, total, ks=None):
     q = 1.0 / g
     end = 0
     sp = speller(ks) if ks is not None else None
-    for a_, l, ps in seq:
+    for a_, l, ps, *_ in seq:
         ps = [m + written for m in ps]
         if sp:
             pts = [sp(m) for m in ps]
@@ -416,7 +421,7 @@ def _pick_clef(seq, kind):
     if kind == "bass":
         return clef.BassClef()
     if seq:
-        med = np.median([np.mean(c) for _, _, c in seq])
+        med = np.median([np.mean(c) for _, _, c, *_ in seq])
         if med < 55:
             return clef.BassClef()
     return clef.TrebleClef()
@@ -439,8 +444,8 @@ def make_parts(pid, seq, g, beats, key_pc, mode, bpm, total, first):
             p.insert(0, m21tempo.MetronomeMark(number=round(bpm)))
 
     if pd["kind"] == "piano":
-        rh = [(a, l, [m for m in c if m >= 60]) for a, l, c in seq]
-        lh = [(a, l, [m for m in c if m < 60]) for a, l, c in seq]
+        rh = [(a, l, [m for m in c if m >= 60]) for a, l, c, *_ in seq]
+        lh = [(a, l, [m for m in c if m < 60]) for a, l, c, *_ in seq]
         p1, p2 = stream.PartStaff(), stream.PartStaff()
         head(p1, clef.TrebleClef(), pd["name"])
         head(p2, clef.BassClef(), pd["name"] + "（左手）")
@@ -483,7 +488,7 @@ def concert_midi(spec, g, beats, bpm, path):
         p = stream.Part()
         p.insert(0, _instrument(PART_DEFS[pid], PART_DEFS[pid]["name"]))
         p.insert(0, m21tempo.MetronomeMark(number=round(bpm)))
-        for a_, l, ps in seq:
+        for a_, l, ps, *_ in seq:
             el = note.Note(ps[0]) if len(ps) == 1 else chord.Chord(ps)
             el.quarterLength = l * q
             p.insert(a_ * q, el)
@@ -586,13 +591,13 @@ def envelope(y, n=800):
 
 
 def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
-        separate_on=True, log=log_default, pdf=True, emit=_noop, title=None):
+        separate_on=True, log=log_default, pdf=True, emit=_noop, title=None, source=None):
+    """beats=0 -> 自動判斷拍號"""
+    audio_source = source or audio
     title = safe_name(title or os.path.splitext(os.path.basename(audio))[0])
     outdir = Path(outdir or Path(audio).resolve().parent / f"{title}_譜")
     outdir.mkdir(parents=True, exist_ok=True)
     stemdir = outdir / "分軌音檔"
-    partdir = outdir / "分譜"
-    partdir.mkdir(exist_ok=True)
 
     emit("stage", {"stage": "load"})
     log("▶ 讀音檔...")
@@ -673,6 +678,8 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
 
     if not events:
         raise RuntimeError("沒有抓到任何音")
+    import analysis
+    import project as proj
     all_ev = [e for v in events.values() for e in v]
     key_pc, kmode = estimate_key(all_ev)
     pcs = scale_pcs(key_pc, kmode)
@@ -680,22 +687,52 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
         if pid in events:
             events[pid] = clean_mono(events[pid], pcs)
 
-    # 拍子
+    # ---- 拍子、拍號、強拍
     emit("stage", {"stage": "beat"})
     first_t = min(e[0] for e in all_ev)
+    src = drums_y if drums_y is not None else mono
     if bpm:
         bg = BeatGrid(None, bpm_fixed=bpm, origin=first_t)
-        shift = 0.0
+        n_beats = int((len(mono) / SR_TRANS - first_t) * bpm / 60) + 8
+        beat_secs = np.array([first_t + i * 60 / bpm for i in range(n_beats)])
     else:
-        src = drums_y if drums_y is not None else mono
         bt = beat_track(src, SR_TRANS)
         try:
             bg = BeatGrid(bt)
+            beat_secs = np.asarray(bt)
         except ValueError:
             bg = BeatGrid(None, bpm_fixed=90, origin=first_t)
-        shift = float(np.floor(bg.pos(first_t) + 0.25))  # 從第一個音所在的拍開始
+            beat_secs = np.array([first_t + i * 60 / 90 for i in range(int(len(mono) / SR_TRANS * 1.5) + 8)])
+    bass_on = [e[0] for e in events.get("bass", [])]
+    if not beats:
+        beats, phase = analysis.detect_meter(src, beat_secs, bass_on)
+        log(f"  自動判斷拍號：{beats}/4")
+    else:
+        _, phase = analysis.detect_meter(src, beat_secs, bass_on) if len(beat_secs) >= 16 else (4, 0)
+        phase = phase % beats
+    first_beat = int(np.floor(bg.pos(first_t) + 0.25)) if not bpm else 0
+    if bpm:
+        shift = 0.0
+    else:
+        # 第一小節從強拍開始（前面有弱起的話會自動留休止）
+        fb = first_beat - ((first_beat - phase) % beats)
+        shift = float(fb)
     log(f"  調：{NOTE_NAMES[key_pc]} {'大調' if kmode == 'major' else '小調'}　速度約 {bg.bpm:.0f}　{beats}/4"
         + ("　（跟著實際拍子對齊，自由速度也 OK）" if not bpm else ""))
+
+    def beat_time(b):
+        """樂譜上的第 b 拍（從 0 開始）是音檔的第幾秒"""
+        x = b + shift
+        if bg.fixed:
+            return bg.origin + x * 60.0 / bg.fixed
+        bt_ = bg.bt
+        if x <= 0:
+            return float(bt_[0] + x * bg.d0)
+        if x >= len(bt_) - 1:
+            return float(bt_[-1] + (x - len(bt_) + 1) * bg.d1)
+        return float(np.interp(x, np.arange(len(bt_)), bt_))
+
+    unit_time = lambda u: beat_time(u / grid)
 
     spec = []
     for pid in ORDER:
@@ -707,66 +744,147 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
         if seq:
             spec.append((pid, seq))
     bar = beats * grid
-    total = max(a + l for _, seq in spec for a, l, _ in seq)
+    total = max(a + l for _, seq in spec for a, l, *_ in seq)
     total = ((total + bar - 1) // bar) * bar
+    n_bars = total // bar
 
-    emit("beats", {"bpm": round(bg.bpm), "key": NOTE_NAMES[key_pc] + ("" if kmode == "major" else "m")})
+    # ---- 和弦、段落
     emit("stage", {"stage": "write"})
-    log("▶ 排版總譜和分譜...")
-    files = {}
-    all_parts = []
-    for i, (pid, seq) in enumerate(spec):
-        all_parts += make_parts(pid, seq, grid, beats, key_pc, kmode, bg.bpm, total, first=(i == 0))
-    score = notate(all_parts, title, "總譜 Full Score")
-    xml_full = outdir / f"{title}_總譜.musicxml"
-    score.write("musicxml", fp=str(xml_full))
-    files["總譜"] = xml_full
-    render_list = [("總譜", xml_full)]
+    log("▶ 抓和弦、分段落...")
+    harm_y = mono
+    if separate_on:
+        hs = [stems[k] for k in ("other", "guitar", "piano", "bass") if k in stems]
+        if hs:
+            acc = None
+            for pth in hs:
+                y_, _ = librosa.load(pth, sr=SR_TRANS)
+                acc = y_ if acc is None else acc[: len(y_)] + y_[: len(acc)]
+            harm_y = acc
+    bass_seq = [(a, l, ps[0]) for a, l, ps, *_ in dict(spec).get("bass", [])]
     try:
-        labels = []
-        for pid, _ in spec:
-            if PART_DEFS[pid]["kind"] == "piano":
-                labels += [PART_DEFS[pid]["name"] + " 右手", PART_DEFS[pid]["name"] + " 左手"]
-            else:
-                labels.append(PART_DEFS[pid]["name"])
-        emit("score", render_live(xml_full, labels, title))
+        chords = analysis.detect_chords(harm_y, unit_time, bar, n_bars, bass_seq)
     except Exception as e:
-        log(f"  （即時寫譜畫面失敗：{e}）")
+        log(f"  和弦失敗：{e}")
+        chords = []
+    lead_seq = dict(spec).get("lead") or spec[0][1]
+    try:
+        sections = analysis.detect_sections(mono, unit_time, bar, n_bars,
+                                            (lead_seq[0][0], lead_seq[-1][0]) if lead_seq else None)
+    except Exception as e:
+        log(f"  段落失敗：{e}")
+        sections = []
+    log(f"  和弦 {len(chords)} 個、段落 {len(sections)} 段")
+    emit("beats", {"bpm": round(bg.bpm), "key": NOTE_NAMES[key_pc] + ("" if kmode == "major" else "m"),
+                   "meter": beats})
+
+    # ---- 播放用音檔（mp3）
+    log("▶ 準備播放用的音檔...")
+    import imageio_ffmpeg
+    ff = imageio_ffmpeg.get_ffmpeg_exe()
+    audio = {}
+    try:
+        tmpmix = outdir / "_mix.wav"
+        sf.write(tmpmix, mix.T, 44100)
+        proj.to_mp3(tmpmix, outdir / "原曲.mp3", ff)
+        tmpmix.unlink()
+        audio["mix"] = "原曲.mp3"
+        if separate_on:
+            stemdir.mkdir(parents=True, exist_ok=True)
+            zh = {"vocals": "主旋律", "drums": "鼓", "bass": "貝斯", "guitar": "吉他", "piano": "鋼琴", "other": "管樂其他"}
+            for k, pth in stems.items():
+                dst = stemdir / f"{zh.get(k, k)}.mp3"
+                proj.to_mp3(pth, dst, ff)
+                os.remove(pth)
+                audio[k] = f"分軌音檔/{dst.name}"
+            for extra in stemdir.glob("*.wav"):
+                extra.unlink()
+    except Exception as e:
+        log(f"  音檔轉檔失敗：{e}")
+
+    # ---- 存成專案
+    parts = []
     for pid, seq in spec:
-        nm = PART_DEFS[pid]["name"]
-        ps = make_parts(pid, seq, grid, beats, key_pc, kmode, bg.bpm, total, first=True)
-        sc = notate(ps, title, f"分譜：{nm}")
-        safe = nm.replace("♭", "b").replace("（", "_").replace("）", "").replace(" ", "_")
-        xp = partdir / f"{title}_{safe}.musicxml"
-        sc.write("musicxml", fp=str(xp))
-        files[f"分譜 {nm}"] = xp
-        render_list.append((nm, xp))
-    mid = outdir / f"{title}_實際音高.mid"
+        pd = PART_DEFS[pid]
+        parts.append({
+            "id": pid, "name": pd["name"].replace(" B♭ Trumpet", ""), "kind": pd["kind"],
+            "inst": "bb" if pid == "lead" else ("bass" if pid == "bass" else ("guitar" if pid == "guitar" else "c")),
+            "notes": [{"id": f"{pid}{i}", "a": int(a), "l": int(l), "p": [int(x) for x in ps], "c": float(c)}
+                      for i, (a, l, ps, c) in enumerate(seq)]})
+    data = {
+        "title": title, "source": str(audio_source),
+        "grid": grid, "beats": beats, "key": key_pc, "mode": kmode, "bpm": round(bg.bpm, 1),
+        "transpose": 0, "dur": round(len(mono) / SR_TRANS, 2),
+        "beat_times": [round(beat_time(b), 4) for b in range(total // grid + 2)],
+        "parts": parts, "chords": chords, "sections": sections, "audio": audio,
+    }
+    pid_ = proj.create(outdir, data)
+
+    # ---- 順便輸出 MusicXML / MIDI（給 MuseScore 用）
+    files = {}
     try:
+        all_parts = []
+        for i, (pid, seq) in enumerate(spec):
+            all_parts += make_parts(pid, seq, grid, beats, key_pc, kmode, bg.bpm, total, first=(i == 0))
+        score = notate(all_parts, title, "總譜 Full Score")
+        xml_full = outdir / f"{title}_總譜.musicxml"
+        score.write("musicxml", fp=str(xml_full))
+        files["總譜"] = str(xml_full)
+        mid = outdir / f"{title}_實際音高.mid"
         concert_midi(spec, grid, beats, bg.bpm, str(mid))
-        files["MIDI"] = mid
+        files["MIDI"] = str(mid)
     except Exception as e:
-        log(f"  MIDI 失敗：{e}")
+        log(f"  MusicXML 輸出失敗：{e}")
 
-    log("▶ 產生樂譜預覽（網頁）...")
-    html = outdir / f"{title}_樂譜.html"
-    try:
-        n = render_html(render_list, html, title)
-        files["樂譜預覽"] = html
-        log(f"  共 {n} 頁")
-        if pdf:
-            log("▶ 轉 PDF...")
-            if html_to_pdf(html, outdir / f"{title}_樂譜.pdf"):
-                files["PDF"] = outdir / f"{title}_樂譜.pdf"
-            else:
-                log("  （PDF 沒轉成，打開網頁版按 Ctrl+P 也能存 PDF）")
-    except Exception as e:
-        log(f"  預覽失敗：{e}")
-
+    emit("project", {"id": pid_})
     emit("stage", {"stage": "done"})
     log("\n✅ 完成！")
-    for k, v in files.items():
-        log(f"  {k}：{v}")
-    res = {k: str(v) for k, v in files.items()}
-    emit("done", {"outdir": str(outdir), "files": res})
-    return str(outdir), res
+    emit("done", {"outdir": str(outdir), "files": files, "project": pid_})
+    return str(outdir), files
+
+
+# ---------------------------------------------------------------- 從專案匯出 MusicXML
+INST_SHIFT = {"c": 0, "bb": 2, "bbcl": 2, "eb": 9, "tenor": 14, "f": 7, "tbn": 0, "guitar": 12, "bass": 12}
+INST_SHORT = {"bb": "B♭", "bbcl": "B♭ Cl.", "eb": "E♭ A.Sax", "tenor": "B♭ T.Sax", "f": "F Hn.", "tbn": "Tbn."}
+
+
+def export_musicxml(proj, parts_opt, transpose, path):
+    g, beats = proj["grid"], proj["beats"]
+    T = int(transpose or 0)
+    bar = beats * g
+    total = max([n["a"] + n["l"] for p in proj["parts"] for n in p["notes"]] + [proj.get("minUnits", 0), bar])
+    total = ((total + bar - 1) // bar) * bar
+    opts = parts_opt or [{"idx": i, "inst": p.get("inst", "c"), "visible": True} for i, p in enumerate(proj["parts"])]
+    out = []
+    first = True
+    for po in opts:
+        if not po.get("visible", True):
+            continue
+        part = proj["parts"][po["idx"]]
+        shift = INST_SHIFT.get(po.get("inst", "c"), 0) + T
+        ks = m21key.Key(NOTE_NAMES[(proj["key"] + shift) % 12], proj["mode"])
+        seq = [(n["a"], n["l"], n["p"]) for n in sorted(part["notes"], key=lambda n: n["a"])]
+        name = part["name"] + (" " + INST_SHORT[po["inst"]] if po.get("inst") in INST_SHORT else "")
+
+        def mk(cl, nm, sq):
+            p = stream.PartStaff() if part["kind"] == "piano" else stream.Part()
+            p.partName = nm
+            inst = instrument.Instrument()
+            inst.partName = nm
+            p.insert(0, inst)
+            p.insert(0, cl)
+            p.insert(0, ks)
+            p.insert(0, meter.TimeSignature(f"{beats}/4"))
+            if first:
+                p.insert(0, m21tempo.MetronomeMark(number=round(proj.get("bpm") or 90)))
+            _fill(p, sq, g, shift, total, ks)
+            return p
+        if part["kind"] == "piano":
+            out.append(mk(clef.TrebleClef(), name, [(a, l, [m for m in c if m >= 60]) for a, l, c in seq if any(m >= 60 for m in c)]))
+            out.append(mk(clef.BassClef(), name + "（左手）", [(a, l, [m for m in c if m < 60]) for a, l, c in seq if any(m < 60 for m in c)]))
+        else:
+            cl = clef.BassClef() if part["kind"] == "bass" or po.get("inst") in ("tbn", "bass") else _pick_clef([(a, l, [m + shift for m in c]) for a, l, c in seq], part["kind"])
+            out.append(mk(cl, name, seq))
+        first = False
+    sc = notate(out, proj["title"], "")
+    sc.write("musicxml", fp=str(path))
+    return path
