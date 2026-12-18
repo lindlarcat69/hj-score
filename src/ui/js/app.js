@@ -16,6 +16,12 @@ const logBox = $("#logBox");
 function log(t) { logBox.textContent += t + "\n"; if (logBox.textContent.length > 200000) logBox.textContent = logBox.textContent.slice(-150000); logBox.scrollTop = 1e9; }
 $("#logBtn").onclick = () => logBox.classList.toggle("show");
 
+// 任何錯誤都秀出來，也寫進紀錄檔
+function clientLog(msg) { try { fetch("/api/clientlog", { method: "POST", body: JSON.stringify({ msg: String(msg) }) }); } catch (e) {} }
+addEventListener("error", e => { toast("畫面出錯：" + e.message, true); clientLog("error " + e.message + " @" + e.filename + ":" + e.lineno); });
+addEventListener("unhandledrejection", e => { toast("出錯：" + (e.reason && e.reason.message || e.reason), true); clientLog("reject " + (e.reason && (e.reason.stack || e.reason.message) || e.reason)); });
+clientLog("ui loaded " + navigator.userAgent);
+
 const editor = new Editor($("#ed"), { toast, status });
 window.HJ = { editor };
 
@@ -93,8 +99,18 @@ async function start() {
   if (!inputs.length) { toast("先貼網址或選一個檔案喔"); return; }
   const body = { inputs, uploaded, bpm: $("#bpm").value.trim(), start: $("#t0").value.trim(), end: $("#t1").value.trim(),
     beats: +opts.beats, grid: +opts.grid, separate: opts.separate === "1" };
-  const d = await (await fetch("/start", { method: "POST", body: JSON.stringify(body) })).json();
-  if (!d.ok) { toast(d.msg || "開始失敗", true); return; }
+  const go = $("#go"); go.textContent = "送出中…"; go.disabled = true;
+  clientLog("start " + JSON.stringify(inputs));
+  let d;
+  try {
+    const r = await fetch("/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const txt = await r.text();
+    try { d = JSON.parse(txt); } catch (e) { d = { ok: false, msg: `伺服器回應怪怪的（${r.status}）：${txt.slice(0, 120)}` }; }
+  } catch (e) {
+    d = { ok: false, msg: "連不到程式後台：" + e.message };
+  } finally { go.textContent = "開始扒譜"; go.disabled = false; }
+  clientLog("start result " + JSON.stringify(d));
+  if (!d.ok) { toast(d.msg || "開始失敗", true); status(`<span style="color:var(--err)">${esc(d.msg || "開始失敗")}</span>`); return; }
   $("#inp").value = ""; uploaded = {};
   toast(inputs.length > 1 ? `${inputs.length} 首加進排隊了，會一首一首做` : "開始扒譜！");
   showView("proc");
@@ -237,7 +253,7 @@ function handle(k, v) {
   if (k === "beats") { const m = $("#meta"); if (m) m.textContent = `調 ${NOTE_NAMES_FLAT[["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"].indexOf(v.key.replace("m",""))] || v.key}${v.key.endsWith("m") ? "m" : ""}　♩≈${v.bpm}　${v.meter}/4`; return; }
   if (k === "project") { refreshLib().then(() => { if (!$("#ed").classList.contains("show") || curProject == null) openProject(v.id, true); else toast("有一首扒好了，在左邊清單"); }); return; }
   if (k === "done") { bar(null); status(`完成！檔案在 <b>${esc(v.outdir)}</b>`); return; }
-  if (k === "error") { bar(null); status(`<span style="color:var(--err)">出錯了：${esc(String(v.msg).split("\n")[0])}</span>（詳細在「紀錄」）`); $("#sub").textContent = "出了點問題"; return; }
+  if (k === "error") { bar(null); status(`<span style="color:var(--err)">出錯了：${esc(String(v.msg).split("\n").filter(x => x.trim()).slice(0, 2).join(" "))}</span>（詳細在「紀錄」）`); $("#sub").textContent = "出了點問題"; return; }
   if (k === "jobend") { refreshLib(); return; }
 }
 

@@ -26,6 +26,19 @@ def res_dir():
 
 
 UI = res_dir() / "ui"
+LOGF = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "HJScore" / "log.txt"
+
+
+def flog(msg):
+    """寫紀錄檔（出問題時可以拿來查）"""
+    try:
+        LOGF.parent.mkdir(parents=True, exist_ok=True)
+        if LOGF.exists() and LOGF.stat().st_size > 2_000_000:
+            LOGF.replace(LOGF.with_name("log.old.txt"))
+        with open(LOGF, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%m-%d %H:%M:%S ") + str(msg).rstrip() + "\n")
+    except Exception:
+        pass
 DOCS = Path.home() / "Documents" / "HJ扒譜"
 
 
@@ -44,6 +57,8 @@ class State:
         self.update = None
 
     def emit(self, kind, data):
+        if kind in ("log", "error", "stage", "job", "jobend", "project"):
+            flog(f"[{kind}] {data if kind != 'log' else data}")
         with self.cond:
             self.events.append([kind, data])
             self.cond.notify_all()
@@ -118,7 +133,8 @@ def job(inp, opts, jobrec=None):
         S.emit("error", {"msg": str(e)})
         if jobrec is not None:
             jobrec["status"] = "error"
-            jobrec["msg"] = str(e).split("\n")[0][:200]
+            lines = [x.strip() for x in str(e).splitlines() if x.strip()]
+            jobrec["msg"] = " ".join(lines[:2])[:200]
     finally:
         sys.stdout, sys.stderr = old
 
@@ -126,6 +142,16 @@ def job(inp, opts, jobrec=None):
 def runner():
     """排隊的工作一首一首做"""
     while True:
+        try:
+            _runner_once()
+        except Exception:
+            flog("runner\n" + traceback.format_exc())
+            S.running = False
+            time.sleep(1)
+
+
+def _runner_once():
+    if True:
         jr = None
         with S.qlock:
             for j in S.queue:
@@ -139,7 +165,7 @@ def runner():
         if not jr:
             S.running = False
             time.sleep(0.5)
-            continue
+            return
         S.reset()
         S.emit("job", {"jid": jr["jid"], "label": jr["label"], "input": jr["input"]})
         S.files, S.outdir = {}, None
@@ -188,6 +214,30 @@ class H(BaseHTTPRequestHandler):
         return self.rfile.read(n) if n else b""
 
     def do_GET(self):
+        try:
+            self._get()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception:
+            flog("GET " + self.path + "\n" + traceback.format_exc())
+            try:
+                self._json({"ok": False, "msg": "程式後台出錯（細節在紀錄檔）"}, 500)
+            except Exception:
+                pass
+
+    def do_POST(self):
+        try:
+            self._post()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as e:
+            flog("POST " + self.path + "\n" + traceback.format_exc())
+            try:
+                self._json({"ok": False, "msg": f"程式後台出錯：{e}"}, 500)
+            except Exception:
+                pass
+
+    def _get(self):
         u = urlparse(self.path)
         if u.path in ("/", "/index.html"):
             b = (UI / "index.html").read_bytes()
@@ -228,6 +278,9 @@ class H(BaseHTTPRequestHandler):
             self._json(project.load_ai(pid) or {})
         elif u.path == "/media":
             return self._media(u)
+        elif u.path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
         elif u.path == "/ping":
             S.last_ping, S.pinged = time.time(), True
             self._json({"ok": True, "running": S.running})
@@ -315,8 +368,12 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
 
-    def do_POST(self):
+    def _post(self):
         u = urlparse(self.path)
+        if u.path == "/api/clientlog":
+            d = json.loads(self._body() or b"{}")
+            flog("[ui] " + str(d.get("msg"))[:2000])
+            return self._json({"ok": True})
         if u.path == "/pick":
             ps = pick_file()
             self._json({"paths": ps, "path": ps[0] if ps else ""})
@@ -498,6 +555,7 @@ def watchdog():
 
 def launch(open_window=True, port=None):
     port = port or free_port()
+    flog(f"===== HJ扒譜 v{VERSION} 啟動 port={port} frozen={getattr(sys, 'frozen', False)}")
     srv = ThreadingHTTPServer(("127.0.0.1", port), H)
     srv.daemon_threads = True
     url = f"http://127.0.0.1:{port}/"
