@@ -1,5 +1,18 @@
 import { Editor } from "./editor.js";
 import { NOTE_NAMES_FLAT } from "./mei.js";
+// 不卡畫面的對話框（瀏覽器內建 confirm/prompt 會讓程式以為視窗關了）
+window.uiAsk = (msg, def = null) => new Promise(res => {
+  const bg = document.getElementById("dlg"), inp = document.getElementById("dlgIn");
+  document.getElementById("dlgMsg").textContent = msg;
+  inp.style.display = def === null ? "none" : "block"; inp.value = def ?? "";
+  bg.classList.add("show");
+  if (def !== null) setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  const done = v => { bg.classList.remove("show"); document.removeEventListener("keydown", key, true); res(v); };
+  const key = e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); done(def === null ? true : inp.value); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(def === null ? false : null); } else e.stopPropagation(); };
+  document.addEventListener("keydown", key, true);
+  document.getElementById("dlgOk").onclick = () => done(def === null ? true : inp.value);
+  document.getElementById("dlgNo").onclick = () => done(def === null ? false : null);
+});
 
 const $ = s => document.querySelector(s);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -153,7 +166,7 @@ async function refreshLib() {
   el.querySelectorAll("[data-pid]").forEach(d => d.onclick = e => { if (e.target.closest(".x")) return; openProject(d.dataset.pid); });
   el.querySelectorAll("[data-job]").forEach(d => d.onclick = e => { if (e.target.closest(".x")) return; showView("proc"); });
   el.querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => {
-    if (!confirm("從清單移除這首？（電腦裡的檔案不會刪掉）")) return;
+    if (!(await uiAsk("從清單移除這首？（電腦裡的檔案不會刪掉）"))) return;
     await fetch("/api/project/remove", { method: "POST", body: JSON.stringify({ id: b.dataset.rm }) });
     if (curProject === b.dataset.rm) { curProject = null; showView("proc"); }
     refreshLib();

@@ -258,7 +258,7 @@ export class Editor {
     this.dirty = !d.ok;
   }
   async revertAI() {
-    if (!confirm("確定要還原成 AI 一開始扒出來的結果嗎？\n你改過的地方都會不見（還是可以按「復原」救回來）。")) return;
+    if (!(await uiAsk("確定要還原成 AI 一開始扒出來的結果嗎？\n你改過的地方都會不見（還是可以按「復原」救回來）。"))) return;
     const ai = await (await fetch(`/api/project/ai?id=${encodeURIComponent(this.pid)}`)).json();
     if (!ai.parts) { this.ui.toast("這首沒有 AI 結果可以還原"); return; }
     this.snapshot();
@@ -391,10 +391,10 @@ export class Editor {
     const pb = paper.getBoundingClientRect(), sb = sys.getBoundingClientRect();
     if (sb.top < pb.top + 10 || sb.bottom > pb.bottom - 10) paper.scrollTop += sb.top - pb.top - 20;
   }
-  editChord(a) {
+  async editChord(a) {
     const T = this.proj.transpose || 0;
     const ex = (this.proj.chords || []).find(c => c.a === a);
-    const v = prompt("和弦（例如 Dm7、B♭、C/E；空白＝刪掉）", ex ? chordLabel(ex, T, this.proj) : "");
+    const v = await uiAsk("和弦（例如 Dm7、B♭、C/E；空白＝刪掉）", ex ? chordLabel(ex, T, this.proj) : "");
     if (v === null) return;
     this.snapshot();
     this.proj.chords = (this.proj.chords || []).filter(c => c.a !== a);
@@ -406,9 +406,9 @@ export class Editor {
     }
     this.changed();
   }
-  editSection(a) {
+  async editSection(a) {
     const ex = (this.proj.sections || []).find(s => s.a === a);
-    const v = prompt("段落名稱（例如 前奏、主歌、副歌、間奏；空白＝刪掉）", ex ? ex.label : "");
+    const v = await uiAsk("段落名稱（例如 前奏、主歌、副歌、間奏；空白＝刪掉）", ex ? ex.label : "");
     if (v === null) return;
     this.snapshot();
     this.proj.sections = (this.proj.sections || []).filter(s => s.a !== a);
@@ -662,9 +662,9 @@ export class Editor {
     if (i < 0) i = this.proj.parts.findIndex(p => p.kind === "melody");
     return Math.max(0, i);
   }
-  editLyric() {
+  async editLyric() {
     const n = this.selNote(); if (!n) { this.ui.toast("先點一個音，再按 L 打這個音的歌詞"); return; }
-    const v = prompt("這個音的歌詞（空白＝刪掉）", n.ly || "");
+    const v = await uiAsk("這個音的歌詞（空白＝刪掉）", n.ly || "");
     if (v === null) return;
     this.snapshot();
     if (v.trim()) n.ly = v.trim(); else delete n.ly;

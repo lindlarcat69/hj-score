@@ -590,7 +590,7 @@ def watchdog():
     while True:
         time.sleep(3)
         idle = time.time() - S.last_ping
-        if (S.pinged and idle > 20) or (not S.pinged and time.time() - start > 90):
+        if (S.pinged and idle > 40) or (not S.pinged and time.time() - start > 90):
             if S.running:          # 還在扒譜就等它做完
                 continue
             u = S.update

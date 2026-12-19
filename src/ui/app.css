@@ -179,3 +179,11 @@ footer{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(
 #lyPop{width:360px}
 #lyPop textarea{background:var(--bg3);color:var(--txt);border:1px solid var(--bd,#444);border-radius:8px;padding:8px;font:inherit;resize:vertical;box-sizing:border-box}
 #edScore .verse text,#edScore .syl{fill:#1d3d8f}
+
+.dlgbg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:1000}
+.dlgbg.show{display:flex}
+.dlg{background:var(--bg2,#23232e);color:var(--txt,#eee);border-radius:14px;padding:20px 22px;min-width:340px;max-width:520px;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+#dlgMsg{white-space:pre-line;line-height:1.6;margin-bottom:14px}
+#dlgIn{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #555;background:var(--bg3,#2c2c38);color:inherit;font:inherit;margin-bottom:14px;display:none}
+.dlg .row{display:flex;gap:8px}
+.tbtn.pri{background:#f59f00;color:#1b1b1b;font-weight:600}
