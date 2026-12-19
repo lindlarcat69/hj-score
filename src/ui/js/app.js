@@ -4,7 +4,7 @@ import { NOTE_NAMES_FLAT } from "./mei.js";
 const $ = s => document.querySelector(s);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const PARTS = { lead: ["獨奏", "--lead"], other: ["管樂組", "--other"], guitar: ["吉他", "--guitar"], piano: ["鋼琴", "--piano"], bass: ["貝斯", "--bass"] };
-const STEPS = [["download", "下載"], ["load", "讀音檔"], ["separate", "AI 分樂器"], ["transcribe", "抓音符"], ["beat", "對拍子"], ["write", "和弦/段落"], ["done", "完成"]];
+const STEPS = [["download", "下載"], ["load", "讀音檔"], ["separate", "AI 分樂器"], ["transcribe", "抓音符"], ["beat", "對拍子"], ["write", "和弦/段落"], ["lyrics", "歌詞"], ["done", "完成"]];
 const opts = { separate: "1", grid: "2", beats: "0" };
 let uploaded = {}, es = null, curJob = null, curProject = null, libCache = { items: [], queue: [] };
 
@@ -44,7 +44,7 @@ function popToggle(pop, btn, place) {
 document.addEventListener("click", e => {
   if (!e.target.closest(".pop") && !e.target.closest("[data-pop]")) document.querySelectorAll(".pop").forEach(x => x.classList.remove("show"));
 });
-[["#gear", "#settings", false], ["#partsBtn", "#partsPop", true], ["#mixBtn", "#mixPop", true], ["#expBtn", "#expPop", true], ["#newBlank", "#blankPop", true]]
+[["#gear", "#settings", false], ["#partsBtn", "#partsPop", true], ["#mixBtn", "#mixPop", true], ["#expBtn", "#expPop", true], ["#lyBtn", "#lyPop", true], ["#newBlank", "#blankPop", true]]
   .forEach(([b, p, place]) => { $(b).dataset.pop = 1; $(b).addEventListener("click", e => { e.stopPropagation(); popToggle(p, b, place); }); });
 
 // ------------------------------------------------------------ 版本 / 更新 / 心跳
@@ -206,6 +206,10 @@ $("#vScore").onclick = () => { E.view = "score"; $("#vScore").classList.add("on"
 $("#vChart").onclick = () => { E.view = "chart"; $("#vChart").classList.add("on"); $("#vScore").classList.remove("on"); E.render(); };
 $("#chkChords").onchange = e => { E.proj.view.showChords = e.target.checked; E.changed(); };
 $("#chkConf").onchange = e => { E.proj.view.showConf = e.target.checked; E.changed(); };
+$("#chkLyrics").onchange = e => { E.proj.view.showLyrics = e.target.checked; E.changed(); };
+$("#lyAuto").onclick = () => { document.querySelectorAll(".pop").forEach(x => x.classList.remove("show")); E.lyricsAuto(); };
+$("#lyFill").onclick = () => { E.lyricsFill($("#lyText").value); document.querySelectorAll(".pop").forEach(x => x.classList.remove("show")); };
+$("#lyClear").onclick = () => { E.lyricsClear(); document.querySelectorAll(".pop").forEach(x => x.classList.remove("show")); };
 $("#undoBtn").onclick = () => E.doUndo(); $("#redoBtn").onclick = () => E.doRedo();
 $("#revertBtn").onclick = () => E.revertAI();
 document.querySelectorAll("[data-exp]").forEach(b => b.onclick = () => { document.querySelectorAll(".pop").forEach(x => x.classList.remove("show")); E.exportAs(b.dataset.exp); });
@@ -244,6 +248,7 @@ drawSteps();
 function setStep(k) { if (stepNow && stepNow !== k) stepDone.add(stepNow); if (k === "done") STEPS.forEach(s => stepDone.add(s[0])); stepNow = k; drawSteps(); }
 
 function handle(k, v) {
+  if (k === "lyrics") { E.onLyricsEvent(v); return; }
   if (k === "job") {
     curJob = v.jid; showDl = /^https?:/.test(v.input || "");
     stepNow = null; stepDone = new Set(); drawSteps();

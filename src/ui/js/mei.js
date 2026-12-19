@@ -235,7 +235,11 @@ export function buildMEI(proj, opt = {}) {
                 } else if (sp.alt !== 0) accAttr = ` accid.ges="${sp.alt === 1 ? "s" : "f"}"`;
                 const nid = e.ps.length > 1 ? `${cid}-${j}` : cid;
                 if (e.ps.length > 1) map[nid] = map[cid];
-                return `<note xml:id="${nid}" pname="${sp.step}" oct="${sp.oct}"${accAttr}${e.ps.length === 1 ? ` dur="${dur}"${dots ? ` dots="${dots}"` : ""}` : ""}${tie ? ` tie="${tie}"` : ""}${low ? ` color="#d6336c"` : ""}/>`;
+                const ly = (j === 0 && first && nt.ly && opt.showLyrics !== false && !s.filter)
+                  ? `<verse n="1" xml:id="ly-${cid}"><syl>${esc(nt.ly)}</syl></verse>` : "";
+                if (ly) map[`ly-${cid}`] = map[cid];
+                const att = `xml:id="${nid}" pname="${sp.step}" oct="${sp.oct}"${accAttr}${e.ps.length === 1 ? ` dur="${dur}"${dots ? ` dots="${dots}"` : ""}` : ""}${tie ? ` tie="${tie}"` : ""}${low ? ` color="#d6336c"` : ""}`;
+                return ly && e.ps.length === 1 ? `<note ${att}>${ly}</note>` : `<note ${att}/>`;
               });
               const xml = e.ps.length === 1 ? notesXml[0]
                 : `<chord xml:id="${cid}" dur="${dur}"${dots ? ` dots="${dots}"` : ""}${low ? ` color="#d6336c"` : ""}>${notesXml.join("")}</chord>`;

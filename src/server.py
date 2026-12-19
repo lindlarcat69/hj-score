@@ -139,6 +139,33 @@ def job(inp, opts, jobrec=None):
         sys.stdout, sys.stderr = old
 
 
+def lyrics_job(pid, rid):
+    """譜面上按「自動抓歌詞」：YouTube 字幕 → 語音辨識。結果送回畫面，由畫面套用（避免跟自動存檔打架）"""
+    def ev(state, **k):
+        S.emit("lyrics", dict(rid=rid, state=state, **k))
+    try:
+        import project, lyrics
+        it = project.find(pid)
+        proj = project.load(pid)
+        outdir = Path(it["outdir"])
+        voc = (proj.get("audio") or {}).get("vocals")
+        voc = str(outdir / voc) if voc else None
+        units, src = lyrics.get_units(proj.get("source"), voc, outdir / "_字幕", log=lambda m: ev("log", msg=m))
+        if not units:
+            ev("error", msg="抓不到歌詞（可能是純演奏，或聽不清楚）。可以用「自己貼歌詞」")
+            return
+        pi = lyrics.lead_part(proj)
+        mp = lyrics.align(units, proj["parts"][pi]["notes"], lyrics.unit_time_fn(proj))
+        flog(f"[lyrics] {src} units={len(units)} matched={len(mp)}")
+        if not mp:
+            ev("error", msg="有找到歌詞，但對不上主旋律的音。可以用「自己貼歌詞」")
+            return
+        ev("done", map=mp, part=pi, src=src, n=len(mp))
+    except Exception as e:
+        flog("lyrics\n" + traceback.format_exc())
+        ev("error", msg=f"抓歌詞失敗：{e}")
+
+
 def runner():
     """排隊的工作一首一首做"""
     while True:
@@ -423,6 +450,10 @@ class H(BaseHTTPRequestHandler):
                 self._json({"ok": True})
             except Exception as e:
                 self._json({"ok": False, "msg": str(e)}, 400)
+        elif u.path == "/api/lyrics":
+            d = json.loads(self._body() or b"{}")
+            threading.Thread(target=lyrics_job, args=(d.get("id"), d.get("rid")), daemon=True).start()
+            self._json({"ok": True})
         elif u.path == "/api/project/remove":
             import project
             d = json.loads(self._body() or b"{}")

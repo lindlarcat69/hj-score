@@ -126,7 +126,11 @@ header{min-width:0;display:flex;align-items:center;gap:12px;padding:10px 14px;ba
 #edScore svg{display:block;margin:0 auto}
 #edScore .note,#edScore .chord,#edScore .rest,#edScore .mRest,#edScore .harm,#edScore .dir{cursor:pointer}
 #edScore .sel,#edScore .sel *{fill:#1c7ed6 !important;stroke:#1c7ed6}
-#edScore .playing,#edScore .playing *{fill:#f76707 !important}
+#edScore .playing,#edScore .playing *{fill:#f03e3e !important}
+#edScore .note.playing .notehead{transform-box:fill-box;transform-origin:center;transform:scale(1.35)}
+#playhead{position:absolute;width:3px;background:#f03e3e;border-radius:2px;box-shadow:0 0 8px rgba(240,62,62,.7);pointer-events:none;z-index:3;display:none}
+#barHi{position:absolute;background:rgba(255,212,59,.22);border-radius:6px;pointer-events:none;z-index:0;display:none}
+#edScore{position:relative;z-index:1}
 #edScore .harm text,#edScore .harm tspan{fill:#7048e8}
 #edScore .harm:hover text,#edScore .dir:hover text{fill:#f76707}
 #edScore .rest:hover,#edScore .mRest:hover,#edScore .note:hover{opacity:.7}
@@ -170,3 +174,8 @@ footer{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(
 #toast.err{background:var(--err);border-color:var(--err)}
 #upd{display:none;background:#2b2440;border:1px solid #5b4a99;color:#d9cffc;border-radius:8px;padding:4px 10px;font-size:12px}
 #drop{position:fixed;inset:0;background:#ff9f1c22;border:3px dashed var(--acc);display:none;place-items:center;font-size:26px;font-weight:900;color:var(--acc);z-index:50}
+
+.tbtn.wide{width:100%;padding:9px}
+#lyPop{width:360px}
+#lyPop textarea{background:var(--bg3);color:var(--txt);border:1px solid var(--bd,#444);border-radius:8px;padding:8px;font:inherit;resize:vertical;box-sizing:border-box}
+#edScore .verse text,#edScore .syl{fill:#1d3d8f}

@@ -62,7 +62,7 @@ export class Editor {
   // ------------------------------------------------------------ 畫譜
   meiOpts(extra = {}) {
     const v = this.proj.view;
-    return { parts: v.parts, transpose: this.proj.transpose || 0, showChords: v.showChords,
+    return { parts: v.parts, transpose: this.proj.transpose || 0, showChords: v.showChords, showLyrics: v.showLyrics !== false,
              confLow: v.showConf ? 0.45 : -1, ...extra };
   }
   render(keepScroll = true) {
@@ -86,7 +86,69 @@ export class Editor {
     }
     this._paintSel();
     if (keepScroll) paper.scrollTop = st;
+    this._buildPlayhead();
+    if (this.player) this._onTick(this.player.time, this.player.playing, true);
     this.ui.debug && console.log("render ms", performance.now() - t0);
+  }
+
+  // 播放線：每個小節記下「第幾格 -> 畫面 x」，播放時內插
+  _buildPlayhead() {
+    const paper = $("#edPaper");
+    let ph = $("#playhead"), hi = $("#barHi");
+    if (!ph) {
+      hi = document.createElement("div"); hi.id = "barHi"; paper.appendChild(hi);
+      ph = document.createElement("div"); ph.id = "playhead"; paper.appendChild(ph);
+    }
+    this.mLay = [];
+    if (this.view !== "score") { ph.style.display = hi.style.display = "none"; return; }
+    const pr = paper.getBoundingClientRect(), ox = paper.scrollLeft - pr.left, oy = paper.scrollTop - pr.top;
+    const bar = this.proj.beats * this.proj.grid;
+    const pts = {};
+    for (const [eid, info] of Object.entries(this.map || {})) {
+      const u = info.unit ?? info.a;
+      if (u == null || info.chord != null) continue;
+      const el = document.getElementById(eid); if (!el) continue;
+      const head = el.querySelector(".notehead") || el;
+      const r = head.getBoundingClientRect(); if (!r.width) continue;
+      const m = Math.floor(u / bar);
+      ((pts[m] ||= {})[u] ||= []).push(r.left + ox + (info.rest ? r.width / 2 : 0));
+    }
+    document.querySelectorAll("#edScore g.measure").forEach(g => {
+      const m = parseInt((g.id || "").slice(1)) - 1; if (isNaN(m)) return;
+      let L = 1e9, R = -1e9, T = 1e9, B = -1e9;
+      g.querySelectorAll(":scope > g.staff").forEach(sf => {
+        const lines = sf.querySelectorAll(":scope > path");
+        (lines.length ? lines : [sf]).forEach(ln => {
+          const r = ln.getBoundingClientRect();
+          L = Math.min(L, r.left); R = Math.max(R, r.right); T = Math.min(T, r.top); B = Math.max(B, r.bottom);
+        });
+      });
+      if (R < L) return;
+      const a = Object.entries(pts[m] || {}).map(([u, xs]) => [+u, Math.min(...xs)]).sort((x, y) => x[0] - y[0]);
+      const m0 = m * bar;
+      if (!a.length || a[0][0] > m0) a.unshift([m0, (a.length ? Math.min(a[0][1], L + ox + 12) : L + ox + 12)]);
+      a.push([m0 + bar, R + ox - 4]);
+      this.mLay[m] = { a, L: L + ox, R: R + ox, T: T + oy - 14, B: B + oy + 14 };
+    });
+  }
+  _placePlayhead(u, show, playing) {
+    const ph = $("#playhead"), hi = $("#barHi");
+    if (!ph) return;
+    const bar = this.proj.beats * this.proj.grid;
+    const m = Math.floor(u / bar), lay = this.mLay && this.mLay[m];
+    if (!show || !lay) { ph.style.display = hi.style.display = "none"; return; }
+    const a = lay.a; let x = a[a.length - 1][1];
+    for (let i = 0; i + 1 < a.length; i++) if (u < a[i + 1][0]) {
+      const f = (u - a[i][0]) / (a[i + 1][0] - a[i][0] || 1);
+      x = a[i][1] + Math.max(0, Math.min(1, f)) * (a[i + 1][1] - a[i][1]); break;
+    }
+    Object.assign(ph.style, { display: "block", left: x - 1.5 + "px", top: lay.T + "px", height: lay.B - lay.T + "px" });
+    Object.assign(hi.style, { display: "block", left: lay.L + "px", top: lay.T + "px", width: lay.R - lay.L + "px", height: lay.B - lay.T + "px" });
+    if (this.follow && playing && this._phSys !== lay.T) {
+      this._phSys = lay.T;
+      const paper = $("#edPaper"), top = paper.scrollTop, h = paper.clientHeight;
+      if (lay.T < top + 4 || lay.B > top + h - 4) paper.scrollTo({ top: Math.max(0, lay.T - h * 0.18), behavior: "smooth" });
+    }
   }
 
   _renderChart() {
@@ -378,6 +440,7 @@ export class Editor {
     $("#meterLbl").textContent = `${p.beats}/4　♩≈${Math.round(p.bpm || 90)}`;
     $("#chkChords").checked = p.view.showChords !== false;
     $("#chkConf").checked = p.view.showConf !== false;
+    $("#chkLyrics").checked = p.view.showLyrics !== false;
   }
   _buildPartsPanel() {
     const box = $("#partsList");
@@ -433,7 +496,7 @@ export class Editor {
   }
 
   // ------------------------------------------------------------ 播放跟譜
-  _onTick(t, playing) {
+  _onTick(t, playing, force) {
     const pl = this.player;
     $("#tNow").textContent = fmt(t);
     $("#tDur").textContent = fmt(pl.dur);
@@ -454,8 +517,8 @@ export class Editor {
       this.lastPlaying.forEach(id => { const e = document.getElementById(id); if (e) e.classList.remove("playing"); });
       on.forEach(id => { const e = document.getElementById(id); if (e) e.classList.add("playing"); });
       this.lastPlaying = on;
-      if (this.follow && playing && on.length) { const e = document.getElementById(on[0]); if (e) this._scrollIntoView(e); }
     }
+    this._placePlayhead(u, playing || t > 0.05, playing);
     // 現在的和弦
     const chs = this.proj.chords || [];
     let cur = null; for (const c of chs) { if (c.a <= u) cur = c; else break; }
@@ -580,6 +643,7 @@ export class Editor {
       if (k.toLowerCase() === "s" && !e.ctrlKey) { this.split(); return; }
       if (k.toLowerCase() === "m") { this.merge(); return; }
       if (k === "Escape") { this.select(null); return; }
+      if (k.toLowerCase() === "l" && !e.ctrlKey) { e.preventDefault(); this.editLyric(); return; }
       if (k === "[") { this.setA(); return; }
       if (k === "]") { this.setB(); return; }
     });
@@ -591,6 +655,63 @@ export class Editor {
     }, { passive: false });
     new ResizeObserver(() => { if (this.proj && this.root.classList.contains("show")) { clearTimeout(this._rz); this._rz = setTimeout(() => this.render(), 200); } }).observe($("#edScore"));
   }
+  // ------------------------------------------------------------ 歌詞
+  _lyPart() {
+    if (this.sel && this.sel.part != null) return this.sel.part;
+    let i = this.proj.parts.findIndex(p => p.id === "lead");
+    if (i < 0) i = this.proj.parts.findIndex(p => p.kind === "melody");
+    return Math.max(0, i);
+  }
+  editLyric() {
+    const n = this.selNote(); if (!n) { this.ui.toast("先點一個音，再按 L 打這個音的歌詞"); return; }
+    const v = prompt("這個音的歌詞（空白＝刪掉）", n.ly || "");
+    if (v === null) return;
+    this.snapshot();
+    if (v.trim()) n.ly = v.trim(); else delete n.ly;
+    this.changed();
+    this.moveSel(1);
+  }
+  lyricsFill(text) {
+    if (!text || !text.trim()) { this.ui.toast("先把歌詞貼進框框"); return; }
+    const pi = this._lyPart(), ns = this._notes(pi).slice().sort((a, b) => a.a - b.a);
+    const cur = this.selNote();
+    let i = cur ? ns.findIndex(x => x.id === cur.id) : 0; if (i < 0) i = 0;
+    const toks = text.match(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]|[A-Za-z0-9'’À-ÿ]+/g) || [];
+    this.snapshot();
+    let k = 0;
+    for (; k < toks.length && i < ns.length; k++, i++) ns[i].ly = toks[k];
+    this.changed();
+    this.ui.toast(`填了 ${k} 個字` + (k < toks.length ? `（音不夠，剩 ${toks.length - k} 個字沒地方放）` : ""));
+  }
+  lyricsClear() {
+    const pi = this._lyPart();
+    this.snapshot();
+    for (const n of this._notes(pi)) delete n.ly;
+    this.changed();
+  }
+  lyricsAuto() {
+    if (!this.proj.audio || !this.proj.audio.vocals) { this.ui.toast("這首沒有人聲分軌，抓不了歌詞（可以用「自己貼歌詞」）", true); return; }
+    this._lyRid = Math.random().toString(36).slice(2);
+    this._lyPid = this.pid;
+    this.ui.toast("開始抓歌詞，好了會自己填上（可以繼續看譜）");
+    $("#lyBtn").textContent = "🎤 抓歌詞中…";
+    fetch("/api/lyrics", { method: "POST", body: JSON.stringify({ id: this.pid, rid: this._lyRid }) });
+  }
+  onLyricsEvent(v) {
+    if (!v || v.rid !== this._lyRid) return;
+    if (v.state === "log") { $("#lyBtn").textContent = "🎤 " + (v.msg || "").trim().slice(0, 22); return; }
+    $("#lyBtn").textContent = "🎤 歌詞 ▾";
+    this._lyRid = null;
+    if (v.state === "error") { this.ui.toast(v.msg || "抓不到歌詞", true); return; }
+    if (this.pid !== this._lyPid) return;
+    const pi = v.part ?? this._lyPart(), ns = this._notes(pi);
+    this.snapshot();
+    for (const n of ns) { if (v.map[n.id]) n.ly = v.map[n.id]; else delete n.ly; }
+    this.proj.view.showLyrics = true; $("#chkLyrics").checked = true;
+    this.changed();
+    this.ui.toast(`歌詞好了（${v.src}，對上 ${v.n} 個音）。不對的字：點音按 L 改`);
+  }
+
   setA() { this._aMark = this.player.time; this.player.loop = null; this._onTick(this.player.time, this.player.playing); }
   setB() {
     const b = this.player.time;

@@ -153,6 +153,22 @@ def melody_pyin(wav_path, low="E3", high="C7"):
         w = r[max(0, i - 2): i + 3]
         w = w[~np.isnan(w)]
         sm[i] = np.median(w) if len(w) >= 3 and not np.isnan(r[i]) else r[i]
+    # 主旋律有多「突出」：這個音的泛音能量 / 全部能量。獨奏在吹時很高；伴奏和弦、雜音很低
+    S = np.abs(librosa.stft(y, n_fft=2048, hop_length=hop))[:, :n]
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
+    band = (freqs > 80) & (freqs < 5000)
+    tot = S[band].sum(0) + 1e-9
+    dom = np.zeros(n)
+    f0v = np.nan_to_num(f0, nan=0.0)
+    binw = freqs[1]
+    for k in range(1, 9):
+        idx = np.round(f0v * k / binw).astype(int)
+        ok = (f0v > 0) & (idx + 1 < len(freqs))
+        idx = np.clip(idx, 1, len(freqs) - 2)
+        cols = np.arange(n)
+        h = np.maximum(np.maximum(S[idx - 1, cols], S[idx, cols]), S[idx + 1, cols])
+        dom += np.where(ok, h, 0)
+    dom = np.clip(dom * 3.0 / tot, 0, 1)
     onsets = set(librosa.onset.onset_detect(y=y, sr=sr, hop_length=hop, backtrack=True, units="frames"))
     t = librosa.frames_to_time(np.arange(n), sr=sr, hop_length=hop)
     notes, cur, st = [], None, 0
@@ -169,7 +185,8 @@ def melody_pyin(wav_path, low="E3", high="C7"):
                 seg = r[st:i]
                 agree = float(np.mean(seg == cur)) if len(seg) else 0.0
                 conf = float(np.nanmean(prob[st:i])) * (0.5 + 0.5 * agree) if i > st else 0.0
-                notes.append((float(t0), float(t1), int(cur), amp, round(conf, 3)))
+                d_ = float(np.mean(dom[st:i])) if i > st else 0.0
+                notes.append((float(t0), float(t1), int(cur), amp, round(conf, 3), round(d_, 3)))
             cur, st = (None, i) if np.isnan(v) else (v, i)
     # 很短的縫補起來
     out = []
@@ -198,11 +215,12 @@ def octave_fix(mel, bp_events):
                 sync = 1.0 if abs(s1 - s0) < 0.1 else 0.35
                 best = max(best, a1 * sync)
             return best
-        cands = {q: support(q) for q in (p, p + 12, p - 12)}
+        # 也會抓到「1/3、1/4 的假低音」（差八度+五度、兩個八度）
+        cands = {q: support(q) for q in (p, p + 12, p - 12, p + 19, p + 24)}
         best = max(cands, key=cands.get)
         if best != p and cands[best] > 1.2 * cands[p] + 1e-6:
             p = best
-            rest = [round(rest[0] * 0.8, 3)] if rest else rest
+            rest = [round(rest[0] * 0.8, 3)] + list(rest[1:]) if rest else rest
         out.append((s0, e0, p, a, *rest))
     return out
 
@@ -215,12 +233,103 @@ def drop_quiet(mel, ratio=0.4):
     return [m for m in mel if m[3] >= med * ratio]
 
 
+def drop_unsure(mel):
+    """獨奏沒在吹的時候：追蹤器幾乎沒把握（conf 很低）、或者那個音不突出（在抓伴奏和弦裡的某個音）"""
+    if len(mel) < 6:
+        return mel
+    doms = np.array([m[5] for m in mel])
+    ref = float(np.percentile(doms, 75))
+    out = []
+    for m in mel:
+        conf, d_ = m[4], m[5]
+        if conf < 0.06:
+            continue
+        if d_ < ref * 0.45 and conf < 0.5:
+            continue
+        out.append(m)
+    # 零星的孤兒音（前後 2 秒都沒有別的音）多半是誤抓
+    keep = []
+    for i, m in enumerate(out):
+        near = [o for j, o in enumerate(out) if j != i and abs(o[0] - m[0]) < 2.0]
+        if near or m[4] > 0.6:
+            keep.append(m)
+    return keep
+
+
 def lead_from(wav, low):
     mel = melody_pyin(wav, low=low)
     if len(mel) < 8:
         return mel
     bp = transcribe(wav)
-    return drop_quiet(octave_fix(mel, bp))
+    mel = drop_unsure(octave_fix(mel, bp))
+    return [m[:5] for m in drop_quiet(mel)]
+
+
+# ---------------------------------------------------------------- 雜音過濾
+# 各聲部合理音域（實際音高 MIDI）
+RANGES = {"lead": (40, 96), "other": (40, 93), "guitar": (40, 88), "piano": (28, 105), "bass": (28, 67)}
+
+
+def frame_rms(path, hop=512):
+    y, sr = librosa.load(path, sr=SR_TRANS, mono=True)
+    return librosa.feature.rms(y=y, hop_length=hop)[0], sr / hop
+
+
+def activity_gate(ev, path, rel=0.12):
+    """這一軌在這個音的時候其實沒什麼聲音（只有漏進來的雜音）→ 丟掉"""
+    if not ev:
+        return ev
+    r, fps = frame_rms(path)
+    ref = float(np.percentile(r, 95)) + 1e-9
+    out = []
+    for e in ev:
+        a, b = int(e[0] * fps), max(int(e[0] * fps) + 1, int(e[1] * fps))
+        if float(np.mean(r[a:b + 1])) >= ref * rel:
+            out.append(e)
+    return out
+
+
+def music_span(paths):
+    """真正開始演奏 / 結束的時間：前後的觀眾聲、掌聲不算。
+    音樂＝夠大聲而且有音高（頻譜不平）；雜音是寬頻的（頻譜很平）"""
+    acc = None
+    for pth in paths:
+        y, _ = librosa.load(pth, sr=SR_TRANS, mono=True)
+        acc = y if acc is None else acc[: len(y)] + y[: len(acc)]
+    if acc is None:
+        return 0.0, 1e9
+    hop = 512
+    r = librosa.feature.rms(y=acc, hop_length=hop)[0]
+    fl = librosa.feature.spectral_flatness(y=acc, hop_length=hop)[0]
+    S = np.abs(librosa.stft(acc, n_fft=2048, hop_length=hop))
+    ch = librosa.feature.chroma_stft(S=S ** 2, sr=SR_TRANS)
+    # 有音高：12 個音裡最大的明顯比平均大
+    ton = ch.max(0) / (ch.mean(0) + 1e-9)
+    n = min(len(r), len(fl), len(ton))
+    r, fl, ton = r[:n], fl[:n], ton[:n]
+    ref = float(np.percentile(r, 95)) + 1e-9
+    mus = (r > ref * 0.1) & (fl < 0.05) & (ton > 2.2)
+    fps = SR_TRANS / hop
+    w = int(1.5 * fps)
+    if n < w * 2:
+        return 0.0, 1e9
+    frac = np.convolve(mus.astype(float), np.ones(w) / w, mode="same")
+    on = np.where(frac > 0.6)[0]
+    if not len(on):
+        return 0.0, 1e9
+    st = max(0.0, (on[0] - w / 2) / fps - 0.3)
+    en = (on[-1] + w / 2) / fps + 0.6
+    return st, en
+
+
+def clean_part(pid, ev, path=None, span=None):
+    lo, hi = RANGES.get(pid, (21, 108))
+    ev = [e for e in ev if lo <= e[2] <= hi]
+    if span:
+        ev = [e for e in ev if e[0] >= span[0] and e[0] <= span[1]]
+    if path and pid != "lead":
+        ev = activity_gate(ev, path)
+    return ev
 
 
 # ---------------------------------------------------------------- 整理
@@ -411,6 +520,8 @@ def _fill(part, seq, g, written, total, ks=None):
         else:
             el = note.Note(ps[0]) if len(ps) == 1 else chord.Chord(ps)
         el.quarterLength = l * q
+        if len(_) > 1 and isinstance(_[1], str) and _[1]:
+            el.lyric = _[1]
         part.insert(a_ * q, el)
         end = max(end, a_ + l)
     if end < total:
@@ -611,6 +722,8 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
 
     events = {}
     drums_y = None
+    lead_vocal = False
+    srcmap = {}
     if separate_on:
         emit("stage", {"stage": "separate"})
         stems = separate(mix, str(stemdir), log, emit)
@@ -635,7 +748,9 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
                 ev = lead_from(stems[src], "C3")
                 if len(ev) >= 8:
                     events[pid] = ev
+                    srcmap[pid] = stems[src]
                     send_notes(pid, ev)
+                    lead_vocal = src == "vocals"
                 continue
             ev = transcribe(stems[src], fmax=400 if kind == "bass" else None,
                             onset=0.55 if kind == "poly" else 0.5)
@@ -648,6 +763,7 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
                 ev = [e for e in ev if e[3] > 0.25]
             if len(ev) >= 8:
                 events[pid] = ev
+                srcmap[pid] = stems[src]
                 send_notes(pid, ev)
             else:
                 log("    音太少，略過")
@@ -665,7 +781,22 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
             ev = lead_from(lead_wav, "E3")
             if len(ev) >= 8:
                 events["lead"] = ev
+                srcmap["lead"] = lead_wav
                 send_notes("lead", ev)
+        # 雜音過濾：開頭結尾的觀眾聲、漏音、吹不出來的音域
+        try:
+            span = music_span([v for k, v in stems.items() if k != "drums"])
+            if span[0] > 0.5:
+                log(f"  音樂從 {span[0]:.1f} 秒開始（前面的觀眾聲、雜音不扒）")
+            for pid in list(events):
+                n0 = len(events[pid])
+                events[pid] = clean_part(pid, events[pid], srcmap.get(pid), span)
+                if n0 - len(events[pid]) > 0:
+                    log(f"  {PART_DEFS[pid]['name']}：去掉 {n0 - len(events[pid])} 個雜音/漏音")
+                if len(events[pid]) < 8:
+                    del events[pid]
+        except Exception as e:
+            log(f"  （雜音過濾失敗：{e}）")
     else:
         tmp = outdir / "_mix.wav"
         sf.write(tmp, mix.T, 44100)
@@ -777,6 +908,23 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
     emit("beats", {"bpm": round(bg.bpm), "key": NOTE_NAMES[key_pc] + ("" if kmode == "major" else "m"),
                    "meter": beats})
 
+    # ---- 歌詞（主旋律是人聲時）
+    lyric_units, lyric_src = [], None
+    if separate_on and lead_vocal and "vocals" in stems:
+        emit("stage", {"stage": "lyrics"})
+        log("▶ 找歌詞...")
+        try:
+            import lyrics as L
+            # 語音辨識模型已經下載過才自動聽；沒有的話只找 YouTube 字幕（不要一扒譜就下載 480MB）
+            lyric_units, lyric_src = L.get_units(
+                audio_source, stems["vocals"] if L.whisper_ready() else None, outdir / "_字幕", log)
+            if lyric_units:
+                log(f"  歌詞來源：{lyric_src}（{len(lyric_units)} 個字）")
+            elif not L.whisper_ready():
+                log("  沒找到字幕。這首有人唱的話，可以到譜面按「🎤 歌詞」→「自動抓歌詞」用語音辨識聽")
+        except Exception as e:
+            log(f"  歌詞失敗：{e}")
+
     # ---- 播放用音檔（mp3）
     log("▶ 準備播放用的音檔...")
     import imageio_ffmpeg
@@ -810,6 +958,17 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
             "inst": "bb" if pid == "lead" else ("bass" if pid == "bass" else ("guitar" if pid == "guitar" else "c")),
             "notes": [{"id": f"{pid}{i}", "a": int(a), "l": int(l), "p": [int(x) for x in ps], "c": float(c)}
                       for i, (a, l, ps, c) in enumerate(seq)]})
+    if lyric_units:
+        import lyrics as L
+        for p in parts:
+            if p["id"] == "lead":
+                mp = L.align(lyric_units, p["notes"], unit_time)
+                for n in p["notes"]:
+                    if n["id"] in mp:
+                        n["ly"] = mp[n["id"]]
+                log(f"  歌詞對上 {len(mp)} 個音")
+                if mp:
+                    p["name"] = "主唱旋律"
     data = {
         "title": title, "source": str(audio_source),
         "grid": grid, "beats": beats, "key": key_pc, "mode": kmode, "bpm": round(bg.bpm, 1),
@@ -862,7 +1021,7 @@ def export_musicxml(proj, parts_opt, transpose, path):
         part = proj["parts"][po["idx"]]
         shift = INST_SHIFT.get(po.get("inst", "c"), 0) + T
         ks = m21key.Key(NOTE_NAMES[(proj["key"] + shift) % 12], proj["mode"])
-        seq = [(n["a"], n["l"], n["p"]) for n in sorted(part["notes"], key=lambda n: n["a"])]
+        seq = [(n["a"], n["l"], n["p"], n.get("c", 1), n.get("ly", "")) for n in sorted(part["notes"], key=lambda n: n["a"])]
         name = part["name"] + (" " + INST_SHORT[po["inst"]] if po.get("inst") in INST_SHORT else "")
 
         def mk(cl, nm, sq):
@@ -879,10 +1038,10 @@ def export_musicxml(proj, parts_opt, transpose, path):
             _fill(p, sq, g, shift, total, ks)
             return p
         if part["kind"] == "piano":
-            out.append(mk(clef.TrebleClef(), name, [(a, l, [m for m in c if m >= 60]) for a, l, c in seq if any(m >= 60 for m in c)]))
-            out.append(mk(clef.BassClef(), name + "（左手）", [(a, l, [m for m in c if m < 60]) for a, l, c in seq if any(m < 60 for m in c)]))
+            out.append(mk(clef.TrebleClef(), name, [(a, l, [m for m in c if m >= 60]) for a, l, c, *_ in seq if any(m >= 60 for m in c)]))
+            out.append(mk(clef.BassClef(), name + "（左手）", [(a, l, [m for m in c if m < 60]) for a, l, c, *_ in seq if any(m < 60 for m in c)]))
         else:
-            cl = clef.BassClef() if part["kind"] == "bass" or po.get("inst") in ("tbn", "bass") else _pick_clef([(a, l, [m + shift for m in c]) for a, l, c in seq], part["kind"])
+            cl = clef.BassClef() if part["kind"] == "bass" or po.get("inst") in ("tbn", "bass") else _pick_clef([(a, l, [m + shift for m in c]) for a, l, c, *_ in seq], part["kind"])
             out.append(mk(cl, name, seq))
         first = False
     sc = notate(out, proj["title"], "")

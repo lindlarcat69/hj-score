@@ -10,7 +10,8 @@ def tone(f, d, amp, harm, att=0.02):
 
 def hz(m): return 440 * 2 ** ((m - 69) / 12)
 
-def make(outdir):
+def make(outdir, intro=0.0, acc_bars=0, lead_stem="vocals"):
+    """intro：前面幾秒只有觀眾雜音；acc_bars：獨奏進來前只有伴奏幾小節；lead_stem：獨奏放在哪一軌"""
     os.makedirs(outdir, exist_ok=True)
     Eb = 63
     deg = {1: 0, 2: 2, 3: 4, 4: 5, 5: 7, 6: 9, 7: 11}
@@ -20,10 +21,11 @@ def make(outdir):
            (3,0,.5),(4,0,.5),(5,0,1),(1,1,1),(7,0,1), (6,0,2),(5,0,2)]
     chords = [[63,67,70],[60,63,67],[65,68,72],[58,62,65,68],[63,67,70],[56,60,63],[58,62,65],[63,67,70]]
     roots = [39,36,41,34,39,44,34,39]
-    nbeats = sum(b for *_, b in mel)
+    lead_off = 4 * acc_bars
+    nbeats = sum(b for *_, b in mel) + lead_off
     # 速度飄：60~72
     bpm_curve = lambda b: 66 + 6 * np.sin(b / 5)
-    times = [0.5]
+    times = [0.5 + intro]
     for b in range(int(nbeats) + 2):
         times.append(times[-1] + 60 / bpm_curve(b))
     times = np.array(times)
@@ -31,7 +33,7 @@ def make(outdir):
     L = int((times[-1] + 1) * SR)
     stems = {k: np.zeros(L) for k in ["vocals", "other", "piano", "bass", "drums", "guitar"]}
     truth = []
-    pos = 0.0
+    pos = float(lead_off)
     for d, o, b in mel:
         t0, t1 = bt(pos), bt(pos + b)
         if d:
@@ -39,7 +41,7 @@ def make(outdir):
             truth.append((pos, b, m))
             s = tone(hz(m), (t1 - t0) * 0.92, 0.35, [(1, 1), (2, .7), (3, .5), (4, .3), (5, .15)])
             vib = 1  # 加一點顫音
-            i = int(t0 * SR); stems["vocals"][i:i + len(s)] += s
+            i = int(t0 * SR); stems[lead_stem][i:i + len(s)] += s
         pos += b
     for bi in range(int(nbeats // 4)):
         t0, t1 = bt(bi * 4), bt(bi * 4 + 4)
@@ -63,6 +65,18 @@ def make(outdir):
         n = int(0.06 * SR)
         hit = rng.normal(0, 1, n) * np.exp(-np.arange(n) / (0.01 * SR)) * (0.5 if b % 2 else 0.25)
         stems["drums"][i:i + n] += hit
+    if intro > 0:
+        # 觀眾雜音：寬頻噪音 + 拍手 + 講話一樣的低頻嗡嗡聲，分樂器時會漏到每一軌
+        n = int((intro + 0.4) * SR)
+        crowd = rng.normal(0, 1, n)
+        from scipy.signal import lfilter
+        crowd = lfilter([1], [1, -0.97], crowd) * 0.004
+        for c in range(25):
+            i = int(rng.uniform(0, n - 3000)); crowd[i:i + 2000] += rng.normal(0, 1, 2000) * np.exp(-np.arange(2000) / 300) * 0.15
+        t = np.arange(n) / SR
+        crowd += 0.02 * np.sin(2 * np.pi * (110 + 20 * np.sin(t * 3)) * t) * (rng.random(n) > 0.0)
+        for k, frac in [("other", 0.5), ("piano", 0.3), ("bass", 0.4), ("vocals", 0.5), ("guitar", 0.3), ("drums", 0.6)]:
+            stems[k][:n] += crowd * frac
     paths = {}
     for k, v in stems.items():
         p = os.path.join(outdir, k + ".wav"); sf.write(p, np.stack([v, v]).T * 0.8, SR); paths[k] = p

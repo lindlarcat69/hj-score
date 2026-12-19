@@ -74,11 +74,29 @@ def uitest(outdir):
     sys.exit(0 if res.get("ok") else 1)
 
 
+def lyricstest(wav, outdir):
+    """打包後測試語音辨識（下載模型 → 聽一段英文語音）"""
+    out = Path(outdir); out.mkdir(parents=True, exist_ok=True)
+    res = {}
+    try:
+        import lyrics
+        res["download"] = lyrics.ensure_whisper(log=lambda m: None)
+        u, lang = lyrics.whisper_units(wav)
+        res.update(ok=len(u) >= 6, lang=lang, words=[x[2] for x in u])
+    except Exception:
+        res["ok"] = False
+        res["error"] = traceback.format_exc()
+    (out / "lyricstest.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    sys.exit(0 if res.get("ok") else 1)
+
+
 if __name__ == "__main__":
     import multiprocessing
     multiprocessing.freeze_support()
     if len(sys.argv) > 2 and sys.argv[1] == "--selftest":
         selftest(sys.argv[2])
+    elif len(sys.argv) > 3 and sys.argv[1] == "--lyricstest":
+        lyricstest(sys.argv[2], sys.argv[3])
     elif len(sys.argv) > 2 and sys.argv[1] == "--uitest":
         uitest(sys.argv[2])
     else:

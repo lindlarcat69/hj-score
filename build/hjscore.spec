@@ -8,12 +8,14 @@ datas += collect_data_files("librosa")
 datas += collect_data_files("verovio")
 datas += collect_data_files("demucs")
 datas += collect_data_files("imageio_ffmpeg", include_py_files=False)
+datas += collect_data_files("faster_whisper") + collect_data_files("opencc")
 datas += [d for d in collect_data_files("basic_pitch") if "nmp.onnx" in d[0] or not "saved_models" in d[0]]
 datas += [d for d in collect_data_files("music21") if os.sep + "corpus" + os.sep not in d[0]]
-binaries = collect_dynamic_libs("imageio_ffmpeg") + collect_dynamic_libs("verovio")
+binaries = collect_dynamic_libs("imageio_ffmpeg") + collect_dynamic_libs("verovio") + collect_dynamic_libs("ctranslate2")
 hidden = (collect_submodules("music21")
           + collect_submodules("demucs") + collect_submodules("basic_pitch")
-          + collect_submodules("yt_dlp") + ["server", "ytdl", "updater", "scoring", "synth", "analysis", "project"]
+          + collect_submodules("yt_dlp") + ["server", "ytdl", "updater", "scoring", "synth", "analysis", "project", "lyrics"]
+          + collect_submodules("faster_whisper") + collect_submodules("opencc") + ["ctranslate2", "tokenizers"]
           + ["sklearn.utils._typedefs", "scipy.special._cdflib", "resampy", "mir_eval", "pretty_midi"])
 
 a = Analysis([os.path.join(ROOT, "src", "main.py")],

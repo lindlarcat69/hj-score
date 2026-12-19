@@ -84,6 +84,8 @@
         <div class="seg small"><button id="vScore" class="on">五線譜</button><button id="vChart">和弦表</button></div>
         <label class="chk"><input type="checkbox" id="chkChords" checked> 和弦</label>
         <label class="chk"><input type="checkbox" id="chkConf" checked> 標出沒把握的音</label>
+        <label class="chk"><input type="checkbox" id="chkLyrics" checked> 歌詞</label>
+        <button class="tbtn" id="lyBtn">🎤 歌詞 ▾</button>
         <span class="sp"></span>
         <button class="tbtn" id="undoBtn" title="復原 Ctrl+Z">↶</button><button class="tbtn" id="redoBtn" title="重做 Ctrl+Y">↷</button>
         <button class="tbtn" id="revertBtn">還原 AI 結果</button>
@@ -137,6 +139,14 @@
   <button class="mitem" data-exp="midi">MIDI</button>
   <button class="mitem" data-exp="mei">MEI</button>
   <button class="mitem" id="openDir">開這首的資料夾</button>
+</div>
+<div id="lyPop" class="pop"><h4>歌詞</h4>
+  <button class="tbtn wide" id="lyAuto">自動抓歌詞（YouTube 字幕 → 語音辨識）</button>
+  <div class="hint">第一次用語音辨識會下載模型（約 480MB，只要一次），一首歌大概 1~3 分鐘</div>
+  <h4 style="margin-top:12px">或自己貼歌詞</h4>
+  <textarea id="lyText" rows="6" placeholder="把網路上找到的歌詞貼這裡，一個字對一個音" style="width:100%"></textarea>
+  <div class="hint">先在譜上點「第一個字」的那個音（沒點就從主旋律第一個音開始），再按填入。之後點音按 L 可以單獨改一個字</div>
+  <div class="row"><button class="tbtn" id="lyFill">填進譜裡</button><span class="sp"></span><button class="tbtn" id="lyClear">清除這個聲部的歌詞</button></div>
 </div>
 <div id="blankPop" class="pop"><h4>空白樂譜</h4>
   <div class="row"><label>曲名</label><input type="text" id="bkTitle" value="新的樂譜" style="width:180px"></div>

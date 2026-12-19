@@ -34,6 +34,10 @@ jobs:
           curl -L -o models/5c90dfd2-34c22ccb.th https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/5c90dfd2-34c22ccb.th
           cp "$(python -c 'import demucs,os;print(os.path.join(os.path.dirname(demucs.__file__),"remote","htdemucs_6s.yaml"))')" models/
           ls -la models
+      - name: 測試（雜音前奏、獨奏晚進來、獨奏混在管樂軌）
+        run: |
+          python tests/run_hard.py ci_out/hard other
+          python tests/run_hard.py ci_out/hard2 vocals
       - name: 測試（真的分樂器 + 轉譜）
         run: python tests/ci_real.py
       - uses: actions/upload-artifact@v4
@@ -52,6 +56,14 @@ jobs:
           $p = Start-Process -FilePath dist\HJScore\HJScore.exe -ArgumentList "--selftest","$PWD\frozen_test" -Wait -PassThru
           Get-Content frozen_test\selftest.json
           if ($p.ExitCode -ne 0) { Get-Content frozen_test\selftest.log -Tail 60; exit 1 }
+          Add-Type -AssemblyName System.Speech
+          $sp = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $sp.SetOutputToWaveFile("$PWD\speech.wav")
+          $sp.Speak("Look at me, I am as helpless as a kitten up a tree. And I feel like I am clinging to a cloud. I can not understand, I get misty just holding your hand.")
+          $sp.Dispose()
+          $l = Start-Process -FilePath dist\HJScore\HJScore.exe -ArgumentList "--lyricstest","$PWD\speech.wav","$PWD\frozen_test" -Wait -PassThru
+          Get-Content frozen_test\lyricstest.json
+          if ($l.ExitCode -ne 0) { exit 1 }
           $u = Start-Process -FilePath dist\HJScore\HJScore.exe -ArgumentList "--uitest","$PWD\frozen_test" -Wait -PassThru
           Get-Content frozen_test\uitest.json
           if ($u.ExitCode -ne 0) { exit 1 }
