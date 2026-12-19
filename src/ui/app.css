@@ -187,3 +187,6 @@ footer{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(
 #dlgIn{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #555;background:var(--bg3,#2c2c38);color:inherit;font:inherit;margin-bottom:14px;display:none}
 .dlg .row{display:flex;gap:8px}
 .tbtn.pri{background:#f59f00;color:#1b1b1b;font-weight:600}
+
+.gpust{display:none;font-size:12px;padding:4px 10px;border-radius:999px;background:var(--bg3,#2c2c38);color:#ffd43b;margin-right:8px;cursor:default}
+.gpust.on{color:#69db7c}

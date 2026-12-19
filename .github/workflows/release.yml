@@ -64,6 +64,9 @@ jobs:
           $l = Start-Process -FilePath dist\HJScore\HJScore.exe -ArgumentList "--lyricstest","$PWD\speech.wav","$PWD\frozen_test" -Wait -PassThru
           Get-Content frozen_test\lyricstest.json
           if ($l.ExitCode -ne 0) { exit 1 }
+          $g = Start-Process -FilePath dist\HJScore\HJScore.exe -ArgumentList "--gputest","$PWD\frozen_test" -Wait -PassThru
+          Get-Content frozen_test\gputest.json
+          if ($g.ExitCode -ne 0) { Get-Content frozen_test\gputest.log -Tail 40; exit 1 }
           $u = Start-Process -FilePath dist\HJScore\HJScore.exe -ArgumentList "--uitest","$PWD\frozen_test" -Wait -PassThru
           Get-Content frozen_test\uitest.json
           if ($u.ExitCode -ne 0) { exit 1 }

@@ -90,6 +90,36 @@ def lyricstest(wav, outdir):
     sys.exit(0 if res.get("ok") else 1)
 
 
+def gputest(outdir):
+    """打包後測試顯卡加速包：真的下載安裝，再用它（CI 沒顯卡，用 CPU 模式）分一首短的"""
+    out = Path(outdir); out.mkdir(parents=True, exist_ok=True)
+    logf = open(out / "gputest.log", "w", encoding="utf-8")
+    res = {}
+    try:
+        import gpu, synth, hj_core, soundfile as sf
+        st = None
+        try:
+            st = gpu.install(log=lambda m: print(m, file=logf, flush=True))
+        except Exception as e:
+            if "啟動失敗" not in str(e):
+                raise
+        res["install"] = st or "installed (no cuda)"
+        paths, truth = synth.make(str(out / "gsynth"))
+        y, sr = sf.read(paths["mix"] if "mix" in paths else str(out / "gsynth" / "mix.wav"), dtype="float32", always_2d=True)
+        mix = y.T[:, : sr * 12]
+        if mix.shape[0] == 1:
+            mix = mix.repeat(2, 0)
+        stems = gpu.separate(mix, str(out / "gsep"), hj_core.MODEL_DIR, log=lambda m: print(m, file=logf, flush=True), device="cpu")
+        res["stems"] = sorted(stems)
+        res["ok"] = len(stems) == 6 and all(Path(p).exists() for p in stems.values())
+    except Exception:
+        res["ok"] = False
+        res["error"] = traceback.format_exc()
+    (out / "gputest.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    logf.close()
+    sys.exit(0 if res.get("ok") else 1)
+
+
 if __name__ == "__main__":
     import multiprocessing
     multiprocessing.freeze_support()
@@ -97,6 +127,8 @@ if __name__ == "__main__":
         selftest(sys.argv[2])
     elif len(sys.argv) > 3 and sys.argv[1] == "--lyricstest":
         lyricstest(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) > 2 and sys.argv[1] == "--gputest":
+        gputest(sys.argv[2])
     elif len(sys.argv) > 2 and sys.argv[1] == "--uitest":
         uitest(sys.argv[2])
     else:

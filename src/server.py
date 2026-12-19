@@ -55,6 +55,7 @@ class State:
         self.files = {}
         self.outdir = None
         self.update = None
+        self.gpu = None
 
     def emit(self, kind, data):
         if kind in ("log", "error", "stage", "job", "jobend", "project"):
@@ -312,7 +313,7 @@ class H(BaseHTTPRequestHandler):
             S.last_ping, S.pinged = time.time(), True
             self._json({"ok": True, "running": S.running})
         elif u.path == "/info":
-            self._json({"version": VERSION, "running": S.running, "current": S.current, "docs": str(DOCS), "update": S.update})
+            self._json({"version": VERSION, "running": S.running, "current": S.current, "docs": str(DOCS), "update": S.update, "gpu": S.gpu})
         elif u.path == "/events":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -450,6 +451,18 @@ class H(BaseHTTPRequestHandler):
                 self._json({"ok": True})
             except Exception as e:
                 self._json({"ok": False, "msg": str(e)}, 400)
+        elif u.path == "/api/gpu":
+            import gpu
+            d = json.loads(self._body() or b"{}")
+            if d.get("action") in ("on", "off"):
+                gpu.set_enabled(d["action"] == "on")
+            if d.get("action") in ("on", "retry") and not (S.gpu and S.gpu.get("state") == "installing"):
+                threading.Thread(target=gpu_auto, args=(True,), daemon=True).start()
+            elif S.gpu:
+                S.gpu["enabled"] = gpu.enabled()
+                if not gpu.enabled() and S.gpu.get("state") != "installing":
+                    S.gpu["state"] = "off"
+            self._json({"ok": True, "gpu": S.gpu})
         elif u.path == "/api/lyrics":
             d = json.loads(self._body() or b"{}")
             threading.Thread(target=lyrics_job, args=(d.get("id"), d.get("rid")), daemon=True).start()
@@ -584,6 +597,36 @@ def check_update():
         time.sleep(3600)
 
 
+def gpu_auto(force=False):
+    """偵測 NVIDIA 顯卡；有的話背景自動裝顯卡加速包"""
+    import gpu
+    if not force:
+        time.sleep(6)
+    info = gpu.detect()
+    if not info:
+        S.gpu = None
+        return
+    S.gpu = {"name": info["name"], "state": "checking", "pct": 0, "enabled": gpu.enabled()}
+    if gpu.ready():
+        S.gpu["state"] = "ready"
+        return
+    if not info["ok"]:
+        S.gpu.update(state="unsupported", msg=info["why"])
+        return
+    if not gpu.enabled():
+        S.gpu["state"] = "off"
+        return
+    S.gpu["state"] = "installing"
+    flog(f"偵測到 {info['name']}（驅動 {info['driver']}），背景安裝顯卡加速包")
+    try:
+        gpu.install(log=flog, progress=lambda f: S.gpu.__setitem__("pct", round(f * 100)))
+        S.gpu.update(state="ready", pct=100)
+        flog("顯卡加速包裝好了")
+    except Exception as e:
+        flog("顯卡加速包安裝失敗\n" + traceback.format_exc())
+        S.gpu.update(state="error", msg=str(e)[-300:])
+
+
 def window_alive():
     """Edge 的 HJ扒譜 視窗還在不在（視窗縮小時心跳可能變慢，不能只看心跳）"""
     if os.name != "nt":
@@ -608,6 +651,8 @@ def watchdog():
         if (S.pinged and idle > 40) or (not S.pinged and time.time() - start > 90):
             if S.running:          # 還在扒譜就等它做完
                 continue
+            if S.gpu and S.gpu.get("state") == "installing":   # 顯卡加速包裝完再關
+                continue
             if window_alive():     # 視窗其實還開著（只是縮小/被蓋住）
                 S.last_ping = time.time()
                 continue
@@ -626,6 +671,7 @@ def launch(open_window=True, port=None):
     srv.daemon_threads = True
     url = f"http://127.0.0.1:{port}/"
     threading.Thread(target=check_update, daemon=True).start()
+    threading.Thread(target=gpu_auto, daemon=True).start()
     threading.Thread(target=runner, daemon=True).start()
     if open_window:
         threading.Thread(target=watchdog, daemon=True).start()

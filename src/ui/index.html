@@ -26,6 +26,9 @@
       <div class="seg" data-k="grid"><button data-v="2" class="on">簡化 8分</button><button data-v="4">細 16分</button></div></div>
     <div class="row"><label>拍號</label>
       <div class="seg" data-k="beats"><button data-v="0" class="on">自動</button><button data-v="4">4/4</button><button data-v="3">3/4</button><button data-v="2">2/4</button></div></div>
+    <div class="row"><label>顯卡加速</label>
+      <div class="seg" id="gpuSeg"><button data-g="on" class="on">自動（有 NVIDIA 就用）</button><button data-g="off">不用</button></div></div>
+    <div class="hint" id="gpuInfo" style="margin:-4px 0 8px"></div>
     <div class="row"><label>速度 BPM</label><input type="text" id="bpm" placeholder="自動"></div>
     <div class="row"><label>只扒一段</label><input type="text" id="t0" placeholder="0:00"> 到 <input type="text" id="t1" placeholder="結尾"></div>
     <div class="hint">・速度空白＝自動跟著拍子走，自由速度的抒情曲也可以<br>・秒數可以打 1:20 或 80<br>・一次選很多首會排隊，一首一首做</div>
@@ -123,6 +126,7 @@
   <footer>
     <div id="status">等你丟歌進來</div>
     <div class="bar" id="bar"><i></i></div>
+    <span id="gpuSt" class="gpust"></span>
     <span id="upd"></span>
     <button class="btn" id="logBtn">紀錄</button>
   </footer>

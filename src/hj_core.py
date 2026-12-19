@@ -70,6 +70,22 @@ def _noop(*a, **k):
 
 
 def separate(mix, workdir, log=log_default, emit=_noop):
+    """有顯卡加速包就用顯卡，失敗自動退回 CPU"""
+    try:
+        import gpu
+        if os.environ.get("HJ_NOGPU") != "1" and gpu.enabled() and gpu.ready():
+            import time as _t
+            log("▶ 分樂器中（用顯卡，通常 1~2 分鐘）...")
+            t0 = _t.time()
+            paths = gpu.separate(mix, workdir, MODEL_DIR, log=log, emit=emit)
+            log(f"  顯卡分好了（{_t.time() - t0:.0f} 秒）")
+            return paths
+    except Exception as e:
+        log(f"  （顯卡分樂器失敗，改用 CPU：{str(e)[-300:]}）")
+    return separate_cpu(mix, workdir, log, emit)
+
+
+def separate_cpu(mix, workdir, log=log_default, emit=_noop):
     import torch
     from demucs.pretrained import get_model
     from demucs.apply import apply_model

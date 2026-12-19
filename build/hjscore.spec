@@ -3,7 +3,8 @@ import os
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, collect_dynamic_libs
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
-datas = [(os.path.join(ROOT, "models"), "models"), (os.path.join(ROOT, "src", "ui"), "ui")]
+datas = [(os.path.join(ROOT, "models"), "models"), (os.path.join(ROOT, "src", "ui"), "ui"),
+         (os.path.join(ROOT, "src", "gpu_worker.py"), ".")]
 datas += collect_data_files("librosa")
 datas += collect_data_files("verovio")
 datas += collect_data_files("demucs")
@@ -14,7 +15,7 @@ datas += [d for d in collect_data_files("music21") if os.sep + "corpus" + os.sep
 binaries = collect_dynamic_libs("imageio_ffmpeg") + collect_dynamic_libs("verovio") + collect_dynamic_libs("ctranslate2")
 hidden = (collect_submodules("music21")
           + collect_submodules("demucs") + collect_submodules("basic_pitch")
-          + collect_submodules("yt_dlp") + ["server", "ytdl", "updater", "scoring", "synth", "analysis", "project", "lyrics"]
+          + collect_submodules("yt_dlp") + ["server", "ytdl", "updater", "scoring", "synth", "analysis", "project", "lyrics", "gpu"]
           + collect_submodules("faster_whisper") + collect_submodules("opencc") + ["ctranslate2", "tokenizers"]
           + ["sklearn.utils._typedefs", "scipy.special._cdflib", "resampy", "mir_eval", "pretty_midi"])
 

@@ -87,10 +87,32 @@ function showUpdate(u) {
     if (r.ok) setTimeout(() => window.close(), 1200);   // 舊視窗先關掉，裝好會開新的
   };
 }
-setInterval(() => fetch("/info").then(r => r.json()).then(d => showUpdate(d.update)).catch(() => {}), 10000);
+function showGpu(g) {
+  const e = $("#gpuSt"), info = $("#gpuInfo");
+  document.querySelectorAll("#gpuSeg button").forEach(b => b.classList.toggle("on", (g && g.enabled === false) ? b.dataset.g === "off" : b.dataset.g === "on"));
+  if (!g) { e.style.display = "none"; info.textContent = "沒偵測到 NVIDIA 顯卡，用 CPU 分樂器"; return; }
+  e.style.display = "inline-block"; e.onclick = null; e.className = "gpust";
+  const nm = g.name.replace(/^NVIDIA\s*/i, "").replace(/GeForce\s*/i, "");
+  const t = {
+    checking: [`偵測到 ${nm}…`, "檢查顯卡中"],
+    installing: [`⚡ 下載顯卡加速包 ${g.pct || 0}%`, `偵測到 ${nm}，正在背景下載顯卡加速包（約 3GB，只要一次）。好了以後分樂器會自動用顯卡`],
+    ready: [`⚡ 顯卡加速：${nm}`, `分樂器會用 ${nm}，快很多`],
+    off: [`顯卡加速關閉`, `偵測到 ${nm}，但你設定不用`],
+    unsupported: [`顯卡不能用`, g.msg || ""],
+    error: [`⚡ 顯卡加速包沒裝好（點我重試）`, `安裝失敗，先用 CPU。${g.msg || ""}`],
+  }[g.state] || ["", ""];
+  e.textContent = t[0]; info.textContent = t[1];
+  if (g.state === "ready") e.classList.add("on");
+  if (g.state === "error") e.onclick = () => fetch("/api/gpu", { method: "POST", body: JSON.stringify({ action: "retry" }) }).then(pollInfo);
+  if (g.state === "off" || g.state === "unsupported") e.style.display = "none";
+}
+document.querySelectorAll("#gpuSeg button").forEach(b => b.onclick = () =>
+  fetch("/api/gpu", { method: "POST", body: JSON.stringify({ action: b.dataset.g }) }).then(r => r.json()).then(d => showGpu(d.gpu)));
+function pollInfo() { return fetch("/info").then(r => r.json()).then(d => { showUpdate(d.update); showGpu(d.gpu); }).catch(() => {}); }
+setInterval(pollInfo, 5000); setTimeout(pollInfo, 1500); setTimeout(pollInfo, 9000);
 
 // ------------------------------------------------------------ 設定
-document.querySelectorAll("#settings .seg").forEach(seg => seg.querySelectorAll("button").forEach(b => b.onclick = () => {
+document.querySelectorAll("#settings .seg[data-k]").forEach(seg => seg.querySelectorAll("button").forEach(b => b.onclick = () => {
   seg.querySelectorAll("button").forEach(x => x.classList.remove("on")); b.classList.add("on"); opts[seg.dataset.k] = b.dataset.v;
 }));
 
