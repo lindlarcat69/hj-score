@@ -102,7 +102,9 @@ header{min-width:0;display:flex;align-items:center;gap:12px;padding:10px 14px;ba
 .tbtn.accent{border-color:#5b4a99;color:#d9cffc}
 .time{font-size:13px;color:var(--dim);margin:0 4px;font-variant-numeric:tabular-nums}
 .time b{color:var(--txt)}
-#seek{flex:1;min-width:120px;max-width:360px;accent-color:var(--acc)}
+#wavebar{position:relative;flex:1;min-width:160px;max-width:620px;height:34px;border-radius:8px;background:var(--bg3,#2c2c38);overflow:hidden}
+#waveCv{position:absolute;inset:0;width:100%;height:100%}
+#seek{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .lbl{font-size:12px;color:var(--dim);white-space:nowrap}
 .sp{flex:1}
 .chk{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:3px;white-space:nowrap;cursor:pointer}
@@ -128,7 +130,9 @@ header{min-width:0;display:flex;align-items:center;gap:12px;padding:10px 14px;ba
 #edScore .sel,#edScore .sel *{fill:#1c7ed6 !important;stroke:#1c7ed6}
 #edScore .playing,#edScore .playing *{fill:#f03e3e !important}
 #edScore .note.playing .notehead{transform-box:fill-box;transform-origin:center;transform:scale(1.35)}
-#playhead{position:absolute;width:3px;background:#f03e3e;border-radius:2px;box-shadow:0 0 8px rgba(240,62,62,.7);pointer-events:none;z-index:3;display:none}
+#playhead{position:absolute;width:3px;cursor:ew-resize;background:#f03e3e;border-radius:2px;box-shadow:0 0 8px rgba(240,62,62,.7);pointer-events:none;z-index:3;display:none}
+#playhead::after{content:'';position:absolute;left:-8px;top:-15px;border:9px solid transparent;border-top:13px solid #f03e3e;pointer-events:auto;cursor:ew-resize}
+body.scrub, body.scrub *{cursor:ew-resize !important;user-select:none}
 #barHi{position:absolute;background:rgba(255,212,59,.22);border-radius:6px;pointer-events:none;z-index:0;display:none}
 #edScore{position:relative;z-index:1}
 #edScore .harm text,#edScore .harm tspan{fill:#7048e8}
@@ -190,3 +194,4 @@ footer{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(
 
 .gpust{display:none;font-size:12px;padding:4px 10px;border-radius:999px;background:var(--bg3,#2c2c38);color:#ffd43b;margin-right:8px;cursor:default}
 .gpust.on{color:#69db7c}
+.prow label{white-space:nowrap}

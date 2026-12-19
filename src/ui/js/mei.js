@@ -11,7 +11,20 @@ export const INSTRUMENTS = {
   tbn:    { name: "長號（低音譜號）", shift: 0, clef: "F" },
   guitar: { name: "吉他（高八度記譜）", shift: 12 },
   bass:   { name: "貝斯（高八度記譜）", shift: 12, clef: "F" },
+  euph:   { name: "上低音號（低音譜號）", shift: 0, clef: "F" },
+  tuba:   { name: "低音號 Tuba（低音譜號）", shift: 0, clef: "F" },
 };
+
+// 管樂團：照音域大概分（實際音高 MIDI）
+export const BAND_VOICES = [
+  { id: "fl",  name: "長笛",             inst: "c",     lo: 77, hi: 127 },
+  { id: "cl",  name: "豎笛",             inst: "bbcl",  lo: 67, hi: 76 },
+  { id: "as",  name: "中音薩克斯風",     inst: "eb",    lo: 61, hi: 66 },
+  { id: "hn",  name: "法國號",           inst: "f",     lo: 55, hi: 60 },
+  { id: "eu",  name: "次中音薩克斯／上低音號", inst: "euph", lo: 48, hi: 54 },
+  { id: "tb",  name: "長號",             inst: "tbn",   lo: 41, hi: 47 },
+  { id: "tu",  name: "低音號 Tuba",      inst: "tuba",  lo: 0,  hi: 40 },
+];
 
 const SHARP_NAMES = ["c", "c", "d", "d", "e", "f", "f", "g", "g", "a", "a", "b"];
 const SHARP_ACC   = [null, "s", null, "s", null, null, "s", null, "s", null, "s", null];
@@ -234,7 +247,7 @@ export function buildMEI(proj, opt = {}) {
                   accState[accKey] = sp.alt;
                 } else if (sp.alt !== 0) accAttr = ` accid.ges="${sp.alt === 1 ? "s" : "f"}"`;
                 const nid = e.ps.length > 1 ? `${cid}-${j}` : cid;
-                if (e.ps.length > 1) map[nid] = map[cid];
+                if (e.ps.length > 1) map[nid] = { ...map[cid], pitch: midi - s.shift };
                 const ly = (j === 0 && first && nt.ly && opt.showLyrics !== false && !s.filter)
                   ? `<verse n="1" xml:id="ly-${cid}"><syl>${esc(nt.ly)}</syl></verse>` : "";
                 if (ly) map[`ly-${cid}`] = map[cid];

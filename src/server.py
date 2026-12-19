@@ -124,7 +124,8 @@ def job(inp, opts, jobrec=None):
             inp, outdir=str(outdir) if outdir else None, bpm=opts.get("bpm") or None,
             beats=int(opts.get("beats") or 0), start=opts.get("start"), end=opts.get("end"),
             grid=int(opts.get("grid") or 2), separate_on=bool(opts.get("separate", True)),
-            pdf=True, log=log, emit=emit, title=title, source=jobrec["input"] if jobrec else inp)
+            pdf=True, log=log, emit=emit, title=title, source=jobrec["input"] if jobrec else inp,
+            ensemble=opts.get("ensemble") or "auto")
         S.files, S.outdir = files, outdir
         if jobrec is not None:
             jobrec["status"] = "done"
@@ -304,6 +305,27 @@ class H(BaseHTTPRequestHandler):
             import project
             pid = parse_qs(u.query).get("id", [""])[0]
             self._json(project.load_ai(pid) or {})
+        elif u.path == "/api/wave":
+            import project
+            pid = parse_qs(u.query).get("id", [""])[0]
+            try:
+                it = project.find(pid)
+                od = Path(it["outdir"])
+                cache = od / "_波形.json"
+                if cache.exists():
+                    return self._json(json.loads(cache.read_text(encoding="utf-8")))
+                proj = project.load(pid)
+                mix = (proj.get("audio") or {}).get("mix")
+                import librosa, numpy as np
+                y, sr = librosa.load(str(od / mix), sr=4000, mono=True)
+                n = 1200
+                k = max(1, len(y) // n)
+                e = np.abs(y[: k * n]).reshape(-1, k).max(1)
+                w = {"env": [round(float(v), 3) for v in e / (e.max() + 1e-9)]}
+                cache.write_text(json.dumps(w), encoding="utf-8")
+                self._json(w)
+            except Exception as e:
+                self._json({"env": [], "error": str(e)})
         elif u.path == "/media":
             return self._media(u)
         elif u.path == "/favicon.ico":

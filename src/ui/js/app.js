@@ -18,7 +18,7 @@ const $ = s => document.querySelector(s);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const PARTS = { lead: ["獨奏", "--lead"], other: ["管樂組", "--other"], guitar: ["吉他", "--guitar"], piano: ["鋼琴", "--piano"], bass: ["貝斯", "--bass"] };
 const STEPS = [["download", "下載"], ["load", "讀音檔"], ["separate", "AI 分樂器"], ["transcribe", "抓音符"], ["beat", "對拍子"], ["write", "和弦/段落"], ["lyrics", "歌詞"], ["done", "完成"]];
-const opts = { separate: "1", grid: "2", beats: "0" };
+const opts = { separate: "1", grid: "2", beats: "0", ensemble: "auto" };
 let uploaded = {}, es = null, curJob = null, curProject = null, libCache = { items: [], queue: [] };
 
 // ------------------------------------------------------------ 共用
@@ -152,7 +152,7 @@ async function start() {
   const inputs = parseInputs($("#inp").value.trim());
   if (!inputs.length) { toast("先貼網址或選一個檔案喔"); return; }
   const body = { inputs, uploaded, bpm: $("#bpm").value.trim(), start: $("#t0").value.trim(), end: $("#t1").value.trim(),
-    beats: +opts.beats, grid: +opts.grid, separate: opts.separate === "1" };
+    beats: +opts.beats, grid: +opts.grid, separate: opts.separate === "1", ensemble: opts.ensemble };
   const go = $("#go"); go.textContent = "送出中…"; go.disabled = true;
   clientLog("start " + JSON.stringify(inputs));
   let d;

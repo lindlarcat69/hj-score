@@ -3,6 +3,7 @@ HJ 扒譜 核心
 音檔 -> AI 分樂器(demucs) -> 每軌 AI 轉音符(basic-pitch) -> 總譜 + 分譜 (MusicXML / MIDI / HTML / PDF)
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -718,7 +719,7 @@ def envelope(y, n=800):
 
 
 def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
-        separate_on=True, log=log_default, pdf=True, emit=_noop, title=None, source=None):
+        separate_on=True, log=log_default, pdf=True, emit=_noop, title=None, source=None, ensemble="auto"):
     """beats=0 -> 自動判斷拍號"""
     audio_source = source or audio
     title = safe_name(title or os.path.splitext(os.path.basename(audio))[0])
@@ -985,8 +986,20 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
                 log(f"  歌詞對上 {len(mp)} 個音")
                 if mp:
                     p["name"] = "主唱旋律"
+    # 管樂團？（標題有「吹奏楽」之類，或是幾乎沒有吉他、人聲）
+    band = ensemble == "band"
+    if ensemble == "auto":
+        kw = re.search(r"吹奏楽|吹奏樂|管樂|管楽|wind ?(ensemble|orchestra|band)|concert band|symphonic band|brass band|marching|吹奏部", title + " " + str(audio_source), re.I)
+        weak = False
+        try:
+            weak = en.get("guitar", 0) < loud * 0.12 and en.get("vocals", 0) < loud * 0.25 and not lyric_units
+        except Exception:
+            pass
+        band = bool(kw) or weak
+    if band:
+        log("  看起來是管樂團：譜面會照音域分成長笛、豎笛、薩克斯、法國號、上低音號、長號、低音號（可以改回來）")
     data = {
-        "title": title, "source": str(audio_source),
+        "title": title, "source": str(audio_source), "ensemble": "band" if band else "pop",
         "grid": grid, "beats": beats, "key": key_pc, "mode": kmode, "bpm": round(bg.bpm, 1),
         "transpose": 0, "dur": round(len(mono) / SR_TRANS, 2),
         "beat_times": [round(beat_time(b), 4) for b in range(total // grid + 2)],

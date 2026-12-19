@@ -1,5 +1,5 @@
 // 樂譜編輯器：畫譜、選音符、改譜、復原、自動存檔、播放時跟譜亮、寫譜動畫
-import { buildMEI, INSTRUMENTS, keyName, chordLabel, parseChord } from "./mei.js";
+import { BAND_VOICES, buildMEI, INSTRUMENTS, keyName, chordLabel, parseChord } from "./mei.js";
 import { Player } from "./player.js";
 import { shapeFor, diagramSVG } from "./chords.js";
 
@@ -46,6 +46,9 @@ export class Editor {
     proj.view.parts = proj.parts.map((p, i) => proj.view.parts.find(x => x.idx === i) || { idx: i, inst: p.inst || "c", visible: true });
     this.tk = this.tk || await newToolkit();
     this.player = new Player(proj, pid, (t, playing) => this._onTick(t, playing));
+    this.wave = [];
+    if (proj.ensemble === "band" && !proj.bandApplied) { proj.bandApplied = true; setTimeout(() => { if (this.pid === pid) { this.toBand(true); } }, 0); }
+    fetch(`/api/wave?id=${encodeURIComponent(pid)}`).then(r => r.json()).then(w => { if (this.pid === pid) { this.wave = w.env || []; this._drawWave(this.player ? this.player.time : 0); } }).catch(() => {});
     this._setupHeader();
     this._buildPartsPanel();
     this._buildMixer();
@@ -151,6 +154,53 @@ export class Editor {
     }
   }
 
+  // 進度條＝整首歌的波形，播過的地方變色
+  _drawWave(t) {
+    const cv = $("#waveCv"); if (!cv) return;
+    const w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const env = this.wave || [], dur = this.player ? this.player.dur : 0;
+    const px = dur ? t / dur * w : 0;
+    const lp = this.player && this.player.loop;
+    if (lp && dur) { g.fillStyle = "rgba(255,212,59,.18)"; g.fillRect(lp[0] / dur * w, 0, (lp[1] - lp[0]) / dur * w, h); }
+    if (env.length) {
+      const n = Math.max(1, Math.floor(w / 2));
+      for (let i = 0; i < n; i++) {
+        const a = Math.floor(i / n * env.length), b = Math.max(a + 1, Math.floor((i + 1) / n * env.length));
+        let m = 0; for (let k = a; k < b; k++) m = Math.max(m, env[k]);
+        const bh = Math.max(1, m * (h - 6));
+        g.fillStyle = i * 2 < px ? "#f59f00" : "rgba(255,255,255,.28)";
+        g.fillRect(i * 2, (h - bh) / 2, 1.4, bh);
+      }
+    }
+    g.fillStyle = "#f03e3e"; g.fillRect(px - 1, 0, 2, h);
+  }
+  // 譜上的位置（畫面座標）→ 第幾格
+  _unitAt(clientX, clientY, sameRowAs) {
+    const paper = $("#edPaper"), pr = paper.getBoundingClientRect();
+    const x = clientX - pr.left + paper.scrollLeft, y = clientY - pr.top + paper.scrollTop;
+    const bar = this.proj.beats * this.proj.grid;
+    let best = null, bd = 1e9;
+    (this.mLay || []).forEach((lay, m) => {
+      if (!lay) return;
+      if (sameRowAs != null && lay.T !== sameRowAs) return;
+      const dy = y < lay.T ? lay.T - y : y > lay.B ? y - lay.B : 0;
+      const dx = x < lay.L ? lay.L - x : x > lay.R ? x - lay.R : 0;
+      const d = dy * 4 + dx;
+      if (d < bd) { bd = d; best = [m, lay]; }
+    });
+    if (!best || (sameRowAs == null && bd > 60)) return null;
+    const [m, lay] = best, a = lay.a;
+    const xx = Math.max(a[0][1], Math.min(a[a.length - 1][1], x));
+    for (let i = 0; i + 1 < a.length; i++) if (xx <= a[i + 1][1]) {
+      const f = (xx - a[i][1]) / (a[i + 1][1] - a[i][1] || 1);
+      return { u: a[i][0] + f * (a[i + 1][0] - a[i][0]), row: lay.T };
+    }
+    return { u: m * bar + bar, row: lay.T };
+  }
+
   _renderChart() {
     const p = this.proj, g = p.grid, bar = p.beats * g, T = p.transpose || 0;
     const last = Math.max(bar, ...p.parts.flatMap(x => x.notes.map(n => n.a + n.l)), p.minUnits || 0);
@@ -209,7 +259,12 @@ export class Editor {
     document.querySelectorAll("#edScore .sel").forEach(e => e.classList.remove("sel"));
     if (!this.sel) return;
     if (this.sel.note != null) {
-      (this.byNote[this.sel.part + ":" + this.sel.note] || []).forEach(id => { const e = document.getElementById(id); if (e) e.classList.add("sel"); });
+      let ids = this.byNote[this.sel.part + ":" + this.sel.note] || [];
+      if (this.sel.pitch != null) {
+        const one = ids.filter(id => this.map[id] && this.map[id].pitch === this.sel.pitch);
+        if (one.length) ids = one;
+      }
+      ids.forEach(id => { const e = document.getElementById(id); if (e) e.classList.add("sel"); });
     } else if (this.sel.rest) {
       const e = document.getElementById(this.sel.eid); if (e) e.classList.add("sel");
     }
@@ -226,7 +281,9 @@ export class Editor {
     if (!this.sel) { info.textContent = "點譜上的音符或休止符就可以改"; return; }
     const part = this.proj.parts[this.sel.part];
     if (n) {
-      const nm = n.p.map(m => ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"][((m + (this.proj.transpose || 0)) % 12 + 12) % 12] + (Math.floor((m + (this.proj.transpose || 0)) / 12) - 1)).join("+");
+      const k = this._selPitchIdx(n);
+      const nm = n.p.map((m, i) => { const t = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"][((m + (this.proj.transpose || 0)) % 12 + 12) % 12] + (Math.floor((m + (this.proj.transpose || 0)) / 12) - 1); return k >= 0 ? (i === k ? `<u>${t}</u>` : `<span style="opacity:.5">${t}</span>`) : t; }).join("+")
+        + (k >= 0 ? "　<span class='hint'>只改底線這顆（Shift＋點＝整個和弦）</span>" : (n.p.length > 1 ? "　<span class='hint'>整個和弦（點單一顆音頭可以只改那顆）</span>" : ""));
       info.innerHTML = `<b>${part.name}</b>　${nm}（實際音高）　第 ${Math.floor(n.a / (this.proj.beats * this.proj.grid)) + 1} 小節${(n.c ?? 1) < 0.45 ? '　<span class="lowc">AI 沒把握</span>' : ""}`;
     } else info.innerHTML = `<b>${part.name}</b>　休止符：按 1~7 放音符進去`;
   }
@@ -308,7 +365,15 @@ export class Editor {
   setDegree(d) {
     const n = this.selNote();
     this.snapshot();
-    if (n) { n.p = [this.degreePitch(d, n.p[n.p.length - 1])]; n.c = 1; this.changed(); return; }
+    if (n) {
+      const k = this._selPitchIdx(n);
+      if (k >= 0) {
+        const np = this.degreePitch(d, n.p[k]);
+        n.p.splice(k, 1); if (!n.p.includes(np)) n.p.push(np); n.p.sort((a, b) => a - b);
+        this.sel.pitch = np;
+      } else n.p = [this.degreePitch(d, n.p[n.p.length - 1])];
+      n.c = 1; this.changed(); return;
+    }
     if (this.sel && this.sel.rest) {
       const s = this.sel, pi = s.part;
       const g = this.proj.grid, want = Math.max(1, Math.round(this._durUnits()));
@@ -340,12 +405,27 @@ export class Editor {
     $("#dotBtn").classList.toggle("on", this.dot);
     if (this.selNote()) this.setDuration(this.dur);
   }
+  _selPitchIdx(n) {
+    if (!n || this.sel.pitch == null || n.p.length < 2) return -1;
+    return n.p.indexOf(this.sel.pitch);
+  }
   shiftPitch(d) {
     const n = this.selNote(); if (!n) return;
-    this.snapshot(); n.p = n.p.map(x => x + d); n.c = 1; this.changed();
+    this.snapshot();
+    const k = this._selPitchIdx(n);
+    if (k >= 0) {
+      const np = n.p[k] + d;
+      n.p.splice(k, 1);
+      if (!n.p.includes(np)) n.p.push(np);
+      n.p.sort((a, b) => a - b);
+      this.sel.pitch = np;
+    } else n.p = n.p.map(x => x + d);
+    n.c = 1; this.changed();
   }
   del() {
     const n = this.selNote(); if (!n) return;
+    const k = this._selPitchIdx(n);
+    if (k >= 0) { this.snapshot(); n.p.splice(k, 1); this.sel.pitch = null; this.changed(); return; }
     this.snapshot();
     const pi = this.sel.part, ns = this._notes(pi);
     ns.splice(ns.indexOf(n), 1);
@@ -452,11 +532,56 @@ export class Editor {
       return `<div class="prow"><label><input type="checkbox" data-vis="${i}" ${po.visible ? "checked" : ""}><i style="background:${col}"></i>${part.name}</label>
         <select data-inst="${i}">${opts}</select>
         <button class="mini" data-solo="${i}" title="只看這個（分譜）">只看這個</button></div>`;
-    }).join("") + `<div class="prow"><button class="mini" id="showAll">全部顯示（總譜）</button></div>`;
+    }).join("") + `<div class="prow"><button class="mini" id="showAll">全部顯示（總譜）</button>
+      ${p._preBand ? `<button class="mini" id="bandUndo">↩ 改回原本分法</button>` : `<button class="mini" id="bandBtn" title="不分鋼琴、貝斯，照音域分成長笛、豎笛、薩克斯、法國號、上低音號、長號、低音號">🎺 改成管樂團分部</button>`}</div>`;
     box.querySelectorAll("[data-vis]").forEach(c => c.onchange = () => { p.view.parts[+c.dataset.vis].visible = c.checked; this.changed(); });
     box.querySelectorAll("[data-inst]").forEach(s => s.onchange = () => { p.view.parts[+s.dataset.inst].inst = s.value; this.changed(); });
     box.querySelectorAll("[data-solo]").forEach(b => b.onclick = () => { p.view.parts.forEach((x, i) => x.visible = i === +b.dataset.solo); this._buildPartsPanel(); this.changed(); });
     $("#showAll").onclick = () => { p.view.parts.forEach(x => x.visible = true); this._buildPartsPanel(); this.changed(); };
+    if ($("#bandBtn")) $("#bandBtn").onclick = () => this.toBand();
+    if ($("#bandUndo")) $("#bandUndo").onclick = () => {
+      const o = JSON.parse(p._preBand); p.parts = o.parts; p.view.parts = o.view; delete p._preBand;
+      this.sel = null; this._buildPartsPanel(); this.changed(); this.ui.toast("改回原本的分法了");
+    };
+  }
+  // 管樂團：獨奏留著，其他（管樂組、吉他、鋼琴、貝斯）全部合起來，照音域分到各聲部
+  toBand(quiet) {
+    const p = this.proj;
+    p._preBand = JSON.stringify({ parts: p.parts, view: p.view.parts });
+    const keep = [], keepView = [], pool = [];
+    p.parts.forEach((part, i) => {
+      if (part.kind === "melody") { keep.push(part); keepView.push({ ...p.view.parts[i], idx: keep.length - 1 }); }
+      else for (const n of part.notes) pool.push(n);
+    });
+    const voices = BAND_VOICES.map(v => ({ ...v, notes: [] }));
+    const key = n => n.a + ":" + n.l;
+    for (const v of voices) {
+      const byTime = {};
+      for (const n of pool) {
+        const ps = n.p.filter(m => m >= v.lo && m <= v.hi);
+        if (!ps.length) continue;
+        const k = key(n);
+        if (byTime[k]) { for (const m of ps) if (!byTime[k].p.includes(m)) byTime[k].p.push(m); byTime[k].c = Math.min(byTime[k].c, n.c ?? 1); }
+        else byTime[k] = { a: n.a, l: n.l, p: ps.slice(), c: n.c ?? 1 };
+      }
+      // 同一聲部最多 2 個音（一部、二部）：留最上面兩個
+      v.notes = Object.values(byTime).map((n, j) => ({ ...n, id: `${v.id}${j}`, p: n.p.sort((a, b) => a - b).slice(-2) }))
+        .sort((x, y) => x.a - y.a);
+      // 重疊的音截短，免得同一聲部疊成一團
+      for (let j = 0; j + 1 < v.notes.length; j++) {
+        const a = v.notes[j], b = v.notes[j + 1];
+        if (b.a < a.a + a.l && b.a > a.a) a.l = b.a - a.a;
+        if (b.a === a.a) { for (const m of b.p) if (!a.p.includes(m)) a.p.push(m); a.p = a.p.sort((x, y) => x - y).slice(-2); a.l = Math.max(a.l, b.l); v.notes.splice(j + 1, 1); j--; }
+      }
+    }
+    for (const v of voices) {
+      if (v.notes.length < 8) continue;
+      keep.push({ id: v.id, name: v.name, kind: "poly", inst: v.inst, notes: v.notes });
+      keepView.push({ idx: keep.length - 1, inst: v.inst, visible: true });
+    }
+    p.parts = keep; p.view.parts = keepView;
+    this.sel = null; this._buildPartsPanel(); this.changed();
+    if (!quiet) this.ui.toast(`分成 ${keep.length - 1} 個管樂聲部（照音域大概分的，可以再改）。不要的話按「改回原本分法」`);
   }
 
   // ------------------------------------------------------------ 混音
@@ -500,7 +625,8 @@ export class Editor {
     const pl = this.player;
     $("#tNow").textContent = fmt(t);
     $("#tDur").textContent = fmt(pl.dur);
-    $("#seek").value = pl.dur ? t / pl.dur * 1000 : 0;
+    if (!this._seeking) $("#seek").value = pl.dur ? t / pl.dur * 1000 : 0;
+    this._drawWave(t);
     $("#playBtn").textContent = playing ? "⏸" : "▶";
     const u = pl.map.timeToUnit(t);
     // 亮起正在響的音
@@ -610,14 +736,25 @@ export class Editor {
       if (this._stopWriting) { this._stopWriting(); this._stopWriting = null; }
       const cd = e.target.closest(".cbar");
       if (cd) { const a = +cd.dataset.bar * this.proj.beats * this.proj.grid; this.player.seek(this.player.map.unitToTime(a)); return; }
+      if (this._justScrubbed) { this._justScrubbed = false; return; }
       const h = this._hit(e.target) || this._nearest(e.clientX, e.clientY);
-      if (!h) { this.select(null); return; }
+      const go = u => { if (u != null && this.player) this.player.seek(this.player.map.unitToTime(u)); };
+      if (!h) {
+        this.select(null);
+        const at = this._unitAt(e.clientX, e.clientY);   // 點空白處：從那裡開始播
+        if (at) go(at.u);
+        return;
+      }
       const [eid, info] = h;
       if (info.chord != null) { this.editChord(info.chord); return; }
       if (eid.startsWith("sec-")) { this.editSection(+eid.slice(4)); return; }
-      if (info.note) this.select({ part: info.part, note: info.note });
-      else if (info.rest) this.select({ part: info.part, rest: true, a: info.a, l: info.l, eid });
-      if (e.detail === 2 || e.altKey) { const a = info.note ? info.a : info.a; this.player.seek(this.player.map.unitToTime(a)); this.player.play(); }
+      if (info.note) {
+        // 和弦裡點到某一顆音：只選那一顆（Shift＋點＝整個和弦）
+        const whole = e.shiftKey || info.pitch == null;
+        this.select({ part: info.part, note: info.note, pitch: whole ? null : info.pitch });
+      } else if (info.rest) this.select({ part: info.part, rest: true, a: info.a, l: info.l, eid });
+      go(info.unit ?? info.a);
+      if (e.detail === 2 || e.altKey) this.player.play();
     });
     box.addEventListener("dblclick", e => {
       const h = this._hit(e.target);
@@ -647,6 +784,27 @@ export class Editor {
       if (k === "[") { this.setA(); return; }
       if (k === "]") { this.setB(); return; }
     });
+    // 拖拉播放線
+    $("#edPaper").addEventListener("pointerdown", e => {
+      if (e.target.id !== "playhead" || !this.player) return;
+      e.preventDefault();
+      const row = this.mLay && this.mLay[Math.floor(this.player.map.timeToUnit(this.player.time) / (this.proj.beats * this.proj.grid))];
+      const wasPlaying = this.player.playing;
+      if (wasPlaying) this.player.pause();
+      document.body.classList.add("scrub");
+      const mv = ev => {
+        const at = this._unitAt(ev.clientX, ev.clientY, null);
+        if (at) this.player.seek(this.player.map.unitToTime(Math.max(0, at.u)));
+      };
+      const up = () => {
+        document.removeEventListener("pointermove", mv); document.removeEventListener("pointerup", up);
+        document.body.classList.remove("scrub"); this._justScrubbed = true; setTimeout(() => this._justScrubbed = false, 50);
+        if (wasPlaying) this.player.play();
+      };
+      document.addEventListener("pointermove", mv); document.addEventListener("pointerup", up);
+    });
+    $("#seek").addEventListener("pointerdown", () => this._seeking = true);
+    $("#seek").addEventListener("pointerup", () => this._seeking = false);
     $("#edPaper").addEventListener("wheel", e => {
       if (!e.ctrlKey) return;
       e.preventDefault();

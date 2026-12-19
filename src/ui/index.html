@@ -22,6 +22,8 @@
     <h4>扒譜設定</h4>
     <div class="row"><label>分樂器</label>
       <div class="seg" data-k="separate"><button data-v="1" class="on">AI 自動分</button><button data-v="0">不分（單一樂器）</button></div></div>
+    <div class="row"><label>樂團</label>
+      <div class="seg" data-k="ensemble"><button data-v="auto" class="on">自動</button><button data-v="pop">流行／爵士</button><button data-v="band">管樂團</button></div></div>
     <div class="row"><label>節奏</label>
       <div class="seg" data-k="grid"><button data-v="2" class="on">簡化 8分</button><button data-v="4">細 16分</button></div></div>
     <div class="row"><label>拍號</label>
@@ -68,7 +70,7 @@
         <button class="tbtn big" id="playBtn" title="播放 / 暫停（空白鍵）">▶</button>
         <button class="tbtn" id="backBtn" title="回到開頭">⏮</button>
         <span class="time"><b id="tNow">0:00</b> / <span id="tDur">0:00</span></span>
-        <input type="range" id="seek" min="0" max="1000" value="0">
+        <div id="wavebar"><canvas id="waveCv"></canvas><input type="range" id="seek" min="0" max="1000" value="0" step="0.1"></div>
         <span class="lbl">速度</span>
         <button class="tbtn" id="spdDown">−</button><b id="spdLbl">100%</b><button class="tbtn" id="spdUp">＋</button>
         <button class="tbtn" id="aBtn" title="設起點（[ 鍵）">A</button><button class="tbtn" id="bBtn" title="設終點（] 鍵）">B</button>
