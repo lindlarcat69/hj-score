@@ -49,7 +49,19 @@ document.addEventListener("click", e => {
 
 // ------------------------------------------------------------ 版本 / 更新 / 心跳
 fetch("/info").then(r => r.json()).then(d => { $("#ver").textContent = "v" + d.version; showUpdate(d.update); });
-setInterval(() => fetch("/ping").catch(() => {}), 3000); fetch("/ping");
+// 後台關掉了（更新、當掉）→ 不要留一個不會動的視窗
+let pingFail = 0;
+function ping() {
+  fetch("/ping", { cache: "no-store" }).then(() => { pingFail = 0; }).catch(() => {
+    if (++pingFail >= 3) {
+      document.body.insertAdjacentHTML("beforeend", `<div style="position:fixed;inset:0;background:#000c;z-index:99;display:grid;place-items:center;color:#fff;font-size:20px;text-align:center;line-height:1.8">
+        HJ扒譜 的程式已經關掉了（可能是更新好了）<br>這個視窗可以直接關掉，再從桌面打開 HJ扒譜</div>`);
+      setTimeout(() => window.close(), 1500);
+      clearInterval(pingTimer);
+    }
+  });
+}
+const pingTimer = setInterval(ping, 3000); ping();
 function showUpdate(u) {
   const e = $("#upd");
   if (!u) { e.style.display = "none"; return; }
@@ -59,6 +71,7 @@ function showUpdate(u) {
   e.querySelector("button").onclick = async () => {
     const r = await (await fetch("/update", { method: "POST" })).json();
     e.textContent = r.ok ? "安裝新版中，好了會自動打開…" : (r.msg || "還不能更新");
+    if (r.ok) setTimeout(() => window.close(), 1200);   // 舊視窗先關掉，裝好會開新的
   };
 }
 setInterval(() => fetch("/info").then(r => r.json()).then(d => showUpdate(d.update)).catch(() => {}), 10000);
