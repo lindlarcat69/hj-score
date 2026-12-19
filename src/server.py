@@ -584,14 +584,32 @@ def check_update():
         time.sleep(3600)
 
 
+def window_alive():
+    """Edge 的 HJ扒譜 視窗還在不在（視窗縮小時心跳可能變慢，不能只看心跳）"""
+    if os.name != "nt":
+        return False
+    try:
+        cmd = ("(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+               "Where-Object { $_.CommandLine -like '*HJScore\\window*' } | Measure-Object).Count")
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+                           capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+        return int((r.stdout or "0").strip() or 0) > 0
+    except Exception as e:
+        flog(f"檢查視窗失敗：{e}")
+        return False
+
+
 def watchdog():
-    """視窗關掉（沒有心跳）就結束程式"""
+    """視窗關掉（沒有心跳、Edge 視窗也不在了）就結束程式"""
     start = time.time()
     while True:
         time.sleep(3)
         idle = time.time() - S.last_ping
         if (S.pinged and idle > 40) or (not S.pinged and time.time() - start > 90):
             if S.running:          # 還在扒譜就等它做完
+                continue
+            if window_alive():     # 視窗其實還開著（只是縮小/被蓋住）
+                S.last_ping = time.time()
                 continue
             u = S.update
             if u and u.get("ready") and u.get("path"):
@@ -615,7 +633,10 @@ def launch(open_window=True, port=None):
         if edge:
             prof = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "HJScore" / "window"
             subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={prof}", "--window-size=1280,860",
-                              "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"],
+                              "--no-first-run", "--no-default-browser-check", "--disable-features=Translate",
+                              # 視窗縮小或被蓋住時不要把心跳放慢（不然程式會以為視窗關了）
+                              "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                              "--disable-backgrounding-occluded-windows"],
                              creationflags=NO_WINDOW)
         else:
             import webbrowser

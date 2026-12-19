@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import urllib.error
 from pathlib import Path
 
 from version import VERSION, REPO
@@ -46,29 +47,51 @@ def check(force=True):
 
 
 def download(url, ver, progress=None):
-    """背景下載安裝檔，下載完才改名（避免裝到下載一半的檔）"""
+    """背景下載安裝檔（可以續傳：程式中途關掉，下次從斷掉的地方接著下載），下載完才改名"""
     DL_DIR.mkdir(parents=True, exist_ok=True)
     dst = DL_DIR / f"HJScore-Setup-{ver}.exe"
     if dst.exists():
         return dst
-    for old in DL_DIR.glob("HJScore-Setup-*"):
-        try:
-            old.unlink()
-        except Exception:
-            pass
     tmp = DL_DIR / f"HJScore-Setup-{ver}.part"
-    req = urllib.request.Request(url, headers={"User-Agent": "HJScore"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
-        while True:
-            b = r.read(1 << 20)
-            if not b:
+    for old in DL_DIR.glob("HJScore-Setup-*"):
+        if old != tmp:
+            try:
+                old.unlink()
+            except Exception:
+                pass
+    complete = False
+    for attempt in range(6):
+        have = tmp.stat().st_size if tmp.exists() else 0
+        hdr = {"User-Agent": "HJScore"}
+        if have:
+            hdr["Range"] = f"bytes={have}-"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=60) as r:
+                if have and r.status != 206:      # 伺服器不給續傳 → 重來
+                    have = 0
+                total = have + int(r.headers.get("Content-Length") or 0)
+                with open(tmp, "ab" if have else "wb") as f:
+                    done = have
+                    while True:
+                        b = r.read(1 << 20)
+                        if not b:
+                            break
+                        f.write(b)
+                        done += len(b)
+                        if progress and total:
+                            progress(done / total)
+            if total and tmp.stat().st_size >= total:
+                complete = True
                 break
-            f.write(b)
-            done += len(b)
-            if progress and total:
-                progress(done / total)
+        except urllib.error.HTTPError as e:
+            if e.code == 416:                     # 已經下載完了
+                complete = True
+                break
+            time.sleep(5)
+        except Exception:
+            time.sleep(5)
+    if not complete:
+        raise IOError("新版沒下載完，下次再接著下載")
     tmp.replace(dst)
     return dst
 
