@@ -258,8 +258,9 @@ export class Editor {
   _paintSel() {
     document.querySelectorAll("#edScore .sel").forEach(e => e.classList.remove("sel"));
     if (!this.sel) return;
-    if (this.sel.note != null) {
+    if (this.sel.note != null || this.sel.range) {
       let ids = this.byNote[this.sel.part + ":" + this.sel.note] || [];
+      if (this.sel.range) ids = this._rangeNotes().flatMap(n => this.byNote[this.sel.part + ":" + n.id] || []);
       if (this.sel.pitch != null) {
         const one = ids.filter(id => this.map[id] && this.map[id].pitch === this.sel.pitch);
         if (one.length) ids = one;
@@ -280,6 +281,11 @@ export class Editor {
     const info = $("#selInfo");
     if (!this.sel) { info.textContent = "點譜上的音符或休止符就可以改"; return; }
     const part = this.proj.parts[this.sel.part];
+    if (this.sel.range) {
+      const bar = this.proj.beats * this.proj.grid, ns = this._rangeNotes();
+      info.innerHTML = `<b>${part.name}</b>　選了 ${ns.length} 個音（第 ${Math.floor(this.sel.range[0] / bar) + 1}～${Math.floor(this.sel.range[1] / bar) + 1} 小節）　Delete＝全部刪掉，↑↓＝全部移調`;
+      return;
+    }
     if (n) {
       const k = this._selPitchIdx(n);
       const nm = n.p.map((m, i) => { const t = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"][((m + (this.proj.transpose || 0)) % 12 + 12) % 12] + (Math.floor((m + (this.proj.transpose || 0)) / 12) - 1); return k >= 0 ? (i === k ? `<u>${t}</u>` : `<span style="opacity:.5">${t}</span>`) : t; }).join("+")
@@ -405,11 +411,17 @@ export class Editor {
     $("#dotBtn").classList.toggle("on", this.dot);
     if (this.selNote()) this.setDuration(this.dur);
   }
+  _rangeNotes() {
+    if (!this.sel || !this.sel.range) return [];
+    const [a0, a1] = this.sel.range;
+    return this._notes(this.sel.part).filter(n => n.a >= a0 && n.a <= a1);
+  }
   _selPitchIdx(n) {
     if (!n || this.sel.pitch == null || n.p.length < 2) return -1;
     return n.p.indexOf(this.sel.pitch);
   }
   shiftPitch(d) {
+    if (this.sel && this.sel.range) { const ns = this._rangeNotes(); if (!ns.length) return; this.snapshot(); ns.forEach(n => { n.p = n.p.map(x => x + d); n.c = 1; }); this.changed(); return; }
     const n = this.selNote(); if (!n) return;
     this.snapshot();
     const k = this._selPitchIdx(n);
@@ -423,6 +435,13 @@ export class Editor {
     n.c = 1; this.changed();
   }
   del() {
+    if (this.sel && this.sel.range) {
+      const ns = new Set(this._rangeNotes()); if (!ns.size) return;
+      this.snapshot();
+      const pi = this.sel.part; this.proj.parts[pi].notes = this._notes(pi).filter(n => !ns.has(n));
+      this.ui.toast(`刪掉 ${ns.size} 個音（Ctrl+Z 可以救回來）`);
+      this.sel = null; this.changed(); return;
+    }
     const n = this.selNote(); if (!n) return;
     const k = this._selPitchIdx(n);
     if (k >= 0) { this.snapshot(); n.p.splice(k, 1); this.sel.pitch = null; this.changed(); return; }
@@ -748,6 +767,14 @@ export class Editor {
       const [eid, info] = h;
       if (info.chord != null) { this.editChord(info.chord); return; }
       if (eid.startsWith("sec-")) { this.editSection(+eid.slice(4)); return; }
+      if (info.note && (e.ctrlKey || e.metaKey) && this.sel && this.sel.part === info.part) {
+        // Ctrl＋點：從上一個選的音到這個音，整段選起來
+        const cur = this.selNote();
+        const a0 = this.sel.range ? this.sel.range[0] : (cur ? cur.a : info.a);
+        const a1 = info.a;
+        this.select({ part: info.part, range: [Math.min(a0, a1), Math.max(a0, a1)] });
+        return;
+      }
       if (info.note) {
         // 和弦裡點到某一顆音：只選那一顆（Shift＋點＝整個和弦）
         const whole = e.shiftKey || info.pitch == null;

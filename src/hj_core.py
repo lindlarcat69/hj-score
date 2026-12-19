@@ -151,25 +151,55 @@ def rms(path):
     return float(np.sqrt(np.mean(y ** 2)) + 1e-12)
 
 
-def melody_pyin(wav_path, low="E3", high="C7"):
-    """主旋律追蹤：抓最突出的那條單音線（獨奏通常最大聲、最前面）"""
+def melody_pyin(wav_path, low="E3", high="C7", mono=False):
+    """主旋律追蹤：抓最突出的那條單音線（獨奏通常最大聲、最前面）
+    mono=True：只有一個人在唱/哼/吹 → 音高有點飄也不要一直切成碎音（遲滯），濾掉電源嗡嗡聲"""
     from scipy.signal import butter, sosfilt
     hop = 256
     y, sr = librosa.load(wav_path, sr=SR_TRANS, mono=True)
     fmin = librosa.note_to_hz(low)
-    y = sosfilt(butter(4, fmin * 0.9, "highpass", fs=sr, output="sos"), y)
+    hp = max(fmin * 0.9, 72.0) if mono else fmin * 0.9
+    y = sosfilt(butter(6 if mono else 4, hp, "highpass", fs=sr, output="sos"), y)
     f0, voiced, prob = librosa.pyin(y, fmin=fmin, fmax=librosa.note_to_hz(high), sr=sr,
                                     hop_length=hop, frame_length=2048)
     n = len(f0)
     midi = np.where(voiced, librosa.hz_to_midi(np.nan_to_num(f0, nan=1.0)), np.nan)
     e = librosa.feature.rms(y=y, hop_length=hop)[0][:n]
-    midi[e < np.max(e) * 0.03] = np.nan
+    midi[e < (np.percentile(e, 95) * 0.1 if mono else np.max(e) * 0.03)] = np.nan
     r = np.round(midi)
     sm = r.copy()
     for i in range(n):
         w = r[max(0, i - 2): i + 3]
         w = w[~np.isnan(w)]
         sm[i] = np.median(w) if len(w) >= 3 and not np.isnan(r[i]) else r[i]
+    if mono:
+        # 遲滯：音高要「離開目前的音超過 0.7 個半音、而且維持一小段」才算換音
+        c = midi.copy()
+        for i in range(n):
+            w = midi[max(0, i - 3): i + 4]
+            w = w[~np.isnan(w)]
+            c[i] = np.median(w) if len(w) >= 3 and not np.isnan(midi[i]) else midi[i]
+        sm = np.full(n, np.nan)
+        cur, cand, cnt = None, None, 0
+        for i in range(n):
+            v = c[i]
+            if np.isnan(v):
+                cur, cand, cnt = None, None, 0
+                continue
+            if cur is None:
+                cur = round(v)
+            elif abs(v - cur) > 0.7:
+                q = round(v)
+                cnt = cnt + 1 if q == cand else 1
+                cand = q
+                if cnt >= 5:
+                    cur = cand
+                    sm[i - cnt + 1:i] = cur
+                    cnt = 0
+            else:
+                cnt = 0
+            sm[i] = cur
+        r = np.where(np.isnan(sm), np.nan, np.round(midi))
     # 主旋律有多「突出」：這個音的泛音能量 / 全部能量。獨奏在吹時很高；伴奏和弦、雜音很低
     S = np.abs(librosa.stft(y, n_fft=2048, hop_length=hop))[:, :n]
     freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
@@ -273,7 +303,30 @@ def drop_unsure(mel):
     return keep
 
 
-def lead_from(wav, low):
+def is_monophonic(path, secs=60):
+    """是不是只有一個聲音（一個人唱/哼、一支樂器）：有聲音的地方，大部分都能抓到清楚的單一音高"""
+    try:
+        y, sr = librosa.load(path, sr=16000, mono=True, duration=secs)
+        from scipy.signal import butter, sosfilt
+        y = sosfilt(butter(6, 72, "highpass", fs=sr, output="sos"), y)
+        f0, vf, vp = librosa.pyin(y, fmin=70, fmax=1400, sr=sr, frame_length=1024, hop_length=320)
+        e = librosa.feature.rms(y=y, frame_length=1024, hop_length=320)[0][: len(vp)]
+        loud = e > np.percentile(e, 95) * 0.15
+        if loud.sum() < 30:
+            return False
+        frac = float(np.mean(vp[loud] > 0.5))
+        return frac > 0.6
+    except Exception:
+        return False
+
+
+def lead_from(wav, low, mono=False):
+    if mono:
+        mel = melody_pyin(wav, low=low, mono=True)
+        if len(mel) < 4:
+            return [m[:5] for m in mel]
+        bp = transcribe(wav)
+        return [m[:5] for m in octave_fix(mel, bp)]
     mel = melody_pyin(wav, low=low)
     if len(mel) < 8:
         return mel
@@ -741,6 +794,15 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
     drums_y = None
     lead_vocal = False
     srcmap = {}
+    solo_voice = False
+    if separate_on and ensemble == "auto":
+        tmpm = outdir / "_check.wav"
+        sf.write(tmpm, mono, SR_TRANS)
+        solo_voice = is_monophonic(str(tmpm))
+        tmpm.unlink()
+        if solo_voice:
+            log("  只有一個聲音（唱、哼或一支樂器）→ 不用分樂器，直接抓旋律")
+            separate_on = False
     if separate_on:
         emit("stage", {"stage": "separate"})
         stems = separate(mix, str(stemdir), log, emit)
@@ -820,8 +882,13 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
         log("▶ 轉譜（不分軌，只抓主旋律）...")
         emit("stage", {"stage": "transcribe"})
         emit("part", {"part": "lead", "name": PART_DEFS["lead"]["name"]})
-        events["lead"] = lead_from(str(tmp), "C3")
+        events["lead"] = lead_from(str(tmp), "C2" if solo_voice else "C3", mono=solo_voice)
         tmp.unlink()
+        if solo_voice and events["lead"]:
+            med = float(np.median([e[2] for e in events["lead"]]))
+            if med < 58:
+                events["lead"] = [(a, b, p + 12) + tuple(r) for a, b, p, *r in events["lead"]]
+                log("  人聲比較低：整條旋律升高八度，小號比較好吹（不要的話全選按 Shift+↓）")
         send_notes("lead", events["lead"])
 
     if not events:
@@ -910,7 +977,8 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
             harm_y = acc
     bass_seq = [(a, l, ps[0]) for a, l, ps, *_ in dict(spec).get("bass", [])]
     try:
-        chords = analysis.detect_chords(harm_y, unit_time, bar, n_bars, bass_seq)
+        # 只有一個聲音就沒有和弦可抓（硬抓會亂配）
+        chords = [] if solo_voice else analysis.detect_chords(harm_y, unit_time, bar, n_bars, bass_seq)
     except Exception as e:
         log(f"  和弦失敗：{e}")
         chords = []
@@ -992,7 +1060,9 @@ def run(audio, outdir=None, bpm=None, beats=4, start=None, end=None, grid=2,
         kw = re.search(r"吹奏楽|吹奏樂|管樂|管楽|wind ?(ensemble|orchestra|band)|concert band|symphonic band|brass band|marching|吹奏部", title + " " + str(audio_source), re.I)
         weak = False
         try:
-            weak = en.get("guitar", 0) < loud * 0.12 and en.get("vocals", 0) < loud * 0.25 and not lyric_units
+            # 管樂團的特徵：幾乎所有聲音都被分到「管樂其他」，吉他、鋼琴、人聲都只剩漏音（小 10dB 以上）
+            weak = (en.get("other", 0) >= loud * 0.99 and not lyric_units
+                    and all(en.get(k, 0) < loud * 0.3 for k in ("guitar", "piano", "vocals")))
         except Exception:
             pass
         band = bool(kw) or weak
