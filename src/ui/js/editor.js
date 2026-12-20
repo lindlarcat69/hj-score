@@ -548,6 +548,15 @@ export class Editor {
     const m = { ...clone(n), id: this._newId(this.sel.part), a: n.a + h, l: n.l - h };
     n.l = h; this._notes(this.sel.part).push(m); this._sort(this.sel.part); this.changed();
   }
+  lengthen(d) {
+    const n = this.selNote(); if (!n) { this.ui.toast("先點一個音"); return; }
+    if (d < 0 && n.l <= 1) { this._refineGrid(); }
+    if (d < 0 && n.l <= 1) return;
+    this.snapshot();
+    n.l = Math.max(1, n.l + d); n.c = 1;
+    if (d > 0) this._clearRange(this.sel.part, n.a + 1, n.a + n.l, n);
+    this.changed();
+  }
   merge() {
     const n = this.selNote(); if (!n) return;
     const ns = this._notes(this.sel.part).slice().sort((a, b) => a.a - b.a);
@@ -556,6 +565,7 @@ export class Editor {
     this.snapshot();
     n.l = nx.a + nx.l - n.a;
     const arr = this._notes(this.sel.part); arr.splice(arr.indexOf(nx), 1);
+    if (nx.p.join() !== n.p.join()) this.ui.toast("下一個音高不一樣：已經連成一個長音，音高用前面這個");
     this.changed();
   }
   moveSel(dir) {
@@ -896,6 +906,8 @@ export class Editor {
       if (k === ".") { this.toggleDot(); return; }
       if (k.toLowerCase() === "s" && !e.ctrlKey) { this.split(); return; }
       if (k.toLowerCase() === "m") { this.merge(); return; }
+      if (k === "=" || k === "+") { this.lengthen(1); return; }
+      if (k === "-" || k === "_") { this.lengthen(-1); return; }
       if (k === "Escape") { this.select(null); return; }
       if (k.toLowerCase() === "l" && !e.ctrlKey) { e.preventDefault(); this.editLyric(); return; }
       if (k.toLowerCase() === "n" && !e.ctrlKey) { e.preventDefault(); this.setAdding(); return; }

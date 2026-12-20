@@ -166,6 +166,12 @@ def melody_pyin(wav_path, low="E3", high="C7", mono=False):
     midi = np.where(voiced, librosa.hz_to_midi(np.nan_to_num(f0, nan=1.0)), np.nan)
     e = librosa.feature.rms(y=y, hop_length=hop)[0][:n]
     midi[e < (np.percentile(e, 95) * 0.1 if mono else np.max(e) * 0.03)] = np.nan
+    # 整首偏高/偏低一點點（樂器沒調準、錄音速度）→ 先校正，免得剛好卡在兩個音中間
+    vv = midi[~np.isnan(midi)]
+    if len(vv) > 50:
+        off = float(np.angle(np.mean(np.exp(2j * np.pi * (vv - np.round(vv))))) / (2 * np.pi))
+        if 0.08 < abs(off) < 0.45:
+            midi = midi - off
     r = np.round(midi)
     sm = r.copy()
     for i in range(n):
@@ -332,7 +338,15 @@ def lead_from(wav, low, mono=False):
             return [m[:5] for m in mel]
         bp = transcribe(wav)
         mel = [m for m in octave_fix(mel, bp, wide=False) if m[4] >= 0.12]   # 沒把握的（氣音、雜音）丟掉
-        return [m[:5] for m in mel]
+        # 很短的滑音／裝飾（不到 0.12 秒、緊接著下一個音、音高差 2 個半音內）→ 併進下一個音
+        out = []
+        for i, m in enumerate(mel):
+            nx = mel[i + 1] if i + 1 < len(mel) else None
+            if nx and m[1] - m[0] < 0.12 and nx[0] - m[1] < 0.04 and abs(nx[2] - m[2]) <= 2:
+                mel[i + 1] = (m[0],) + tuple(nx[1:])
+                continue
+            out.append(m)
+        return [m[:5] for m in out]
     mel = melody_pyin(wav, low=low)
     if len(mel) < 8:
         return mel

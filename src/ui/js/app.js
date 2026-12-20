@@ -255,6 +255,7 @@ document.querySelectorAll("[data-dur]").forEach(b => b.onclick = () => E.setDura
 $("#dotBtn").onclick = () => E.toggleDot();
 $("#delBtn").onclick = () => E.del();
 $("#splitBtn").onclick = () => E.split(); $("#mergeBtn").onclick = () => E.merge();
+$("#lenUp").onclick = () => E.lengthen(1); $("#lenDn").onclick = () => E.lengthen(-1);
 $("#chordAdd").onclick = () => E.addChordHere(); $("#secAdd").onclick = () => E.addSectionHere(); $("#barsAdd").onclick = () => E.addBars(4);
 $("#playHere").onclick = () => { const n = E.selNote(); const a = n ? n.a : (E.sel && E.sel.rest ? E.sel.a : 0); E.player.seek(E.player.map.unitToTime(a)); E.player.play(); };
 $("#chordStrip").addEventListener("click", e => { const d = e.target.closest(".cd"); if (d && E.player) E.player.seek(E.player.map.unitToTime(+d.dataset.a)); });
