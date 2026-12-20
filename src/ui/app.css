@@ -195,3 +195,11 @@ footer{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(
 .gpust{display:none;font-size:12px;padding:4px 10px;border-radius:999px;background:var(--bg3,#2c2c38);color:#ffd43b;margin-right:8px;cursor:default}
 .gpust.on{color:#69db7c}
 .prow label{white-space:nowrap}
+
+.kb.addbtn{font-weight:600;padding:4px 12px}
+.kb.addbtn.on{background:#f59f00;color:#1b1b1b}
+body.adding #edScore{cursor:crosshair}
+#ghost{position:fixed;display:none;pointer-events:none;z-index:50}
+#ghost i{position:absolute;width:13px;height:10px;border-radius:50%;background:rgba(245,159,0,.85);transform:translate(-50%,-50%) rotate(-20deg);box-shadow:0 0 0 2px rgba(245,159,0,.3)}
+#ghost b{position:absolute;left:12px;top:-22px;font:600 12px/1 system-ui;background:#f59f00;color:#1b1b1b;padding:3px 6px;border-radius:6px;white-space:nowrap}
+#ghost .ledger{position:absolute;width:22px;height:1.5px;background:rgba(245,159,0,.85);transform:translateX(-50%)}

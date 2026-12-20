@@ -232,6 +232,11 @@ def melody_pyin(wav_path, low="E3", high="C7", mono=False):
                 seg = r[st:i]
                 agree = float(np.mean(seg == cur)) if len(seg) else 0.0
                 conf = float(np.nanmean(prob[st:i])) * (0.5 + 0.5 * agree) if i > st else 0.0
+                if mono and i > st:
+                    # 一個人唱：音高很穩就算有把握（pyin 對高音的機率常常偏低）
+                    stab = float(np.mean(np.abs(midi[st:i] - cur) < 0.5))
+                    pm = float(np.nanmean(prob[st:i]))
+                    conf = pm if pm < 0.15 else max(conf, 0.4 * pm + 0.6 * stab)
                 d_ = float(np.mean(dom[st:i])) if i > st else 0.0
                 notes.append((float(t0), float(t1), int(cur), amp, round(conf, 3), round(d_, 3)))
             cur, st = (None, i) if np.isnan(v) else (v, i)
@@ -244,7 +249,7 @@ def melody_pyin(wav_path, low="E3", high="C7", mono=False):
     return out
 
 
-def octave_fix(mel, bp_events):
+def octave_fix(mel, bp_events, wide=True):
     """主旋律追蹤偶爾差一個八度：拿 basic-pitch 的結果對照。
     看哪個八度有「跟這個音同時起音、而且夠大聲」的音（伴奏長音不算）"""
     out = []
@@ -263,7 +268,7 @@ def octave_fix(mel, bp_events):
                 best = max(best, a1 * sync)
             return best
         # 也會抓到「1/3、1/4 的假低音」（差八度+五度、兩個八度）
-        cands = {q: support(q) for q in (p, p + 12, p - 12, p + 19, p + 24)}
+        cands = {q: support(q) for q in ((p, p + 12, p - 12, p + 19, p + 24) if wide else (p, p + 12, p - 12))}
         best = max(cands, key=cands.get)
         if best != p and cands[best] > 1.2 * cands[p] + 1e-6:
             p = best
@@ -326,7 +331,8 @@ def lead_from(wav, low, mono=False):
         if len(mel) < 4:
             return [m[:5] for m in mel]
         bp = transcribe(wav)
-        return [m[:5] for m in octave_fix(mel, bp)]
+        mel = [m for m in octave_fix(mel, bp, wide=False) if m[4] >= 0.12]   # 沒把握的（氣音、雜音）丟掉
+        return [m[:5] for m in mel]
     mel = melody_pyin(wav, low=low)
     if len(mel) < 8:
         return mel

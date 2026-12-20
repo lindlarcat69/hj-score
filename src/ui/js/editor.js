@@ -73,7 +73,8 @@ export class Editor {
     const st = paper.scrollTop;
     if (this.view === "chart") { this._renderChart(); return; }
     const t0 = performance.now();
-    const { mei, map } = buildMEI(this.proj, this.meiOpts());
+    const { mei, map, staves } = buildMEI(this.proj, this.meiOpts());
+    this.staves = staves;
     this.map = map;
     const w = Math.max(600, box.clientWidth - 10);
     this.tk.setOptions({ pageWidth: Math.round(w * 100 / this.zoom), pageHeight: 60000, adjustPageHeight: true,
@@ -411,6 +412,94 @@ export class Editor {
     $("#dotBtn").classList.toggle("on", this.dot);
     if (this.selNote()) this.setDuration(this.dur);
   }
+  // ------------------------------------------------------------ 加音符模式
+  setAdding(on) {
+    this.adding = on ?? !this.adding;
+    $("#addBtn").classList.toggle("on", this.adding);
+    document.body.classList.toggle("adding", this.adding);
+    $("#ghost").style.display = "none";
+    if (this.adding) {
+      this.select(null);
+      $("#selInfo").innerHTML = "<b>加音符模式</b>：在譜上點哪裡就加一個音（上下＝音高、左右＝位置，長度用右邊 16分/8分/4分…）。點已經有的音＝疊成和弦。按 N 或 Esc 結束";
+    } else if (!this.sel) $("#selInfo").textContent = "點音符可以改；要加音符按左邊「✏️ 加音符」";
+  }
+  // 滑鼠位置 → {part, staff, 音高, 位置}
+  _placeAt(cx, cy) {
+    const paper = $("#edPaper"), pr = paper.getBoundingClientRect();
+    let best = null, bd = 1e9;
+    document.querySelectorAll("#edScore g.measure").forEach(g => {
+      const m = parseInt((g.id || "").slice(1)) - 1; if (isNaN(m)) return;
+      g.querySelectorAll(":scope > g.staff").forEach((sf, si) => {
+        const lines = [...sf.querySelectorAll(":scope > path")].map(l => l.getBoundingClientRect());
+        if (lines.length < 5) return;
+        const top = Math.min(...lines.map(r => r.top)), bot = Math.max(...lines.map(r => r.bottom));
+        const L = Math.min(...lines.map(r => r.left)), R = Math.max(...lines.map(r => r.right));
+        const sp = (bot - top) / 4;
+        const dy = cy < top - sp * 4 ? top - sp * 4 - cy : cy > bot + sp * 4 ? cy - bot - sp * 4 : 0;
+        const dx = cx < L ? L - cx : cx > R ? cx - R : 0;
+        const d = dy * 3 + dx;
+        if (d < bd) { bd = d; best = { m, si, top, sp, L, R }; }
+      });
+    });
+    if (!best || bd > 40) return null;
+    const st = this.staves && this.staves[best.si]; if (!st) return null;
+    const step = Math.round((cy - best.top) / (best.sp / 2));          // 從最上面那條線往下幾個「線/間」
+    const LET = [0, 2, 4, 5, 7, 9, 11];
+    const topD = st.clef === "F" ? 3 * 7 + 5 : 5 * 7 + 3;               // F 譜號最上線 A3，G 譜號 F5
+    const d = topD - step, oct = Math.floor(d / 7), li = ((d % 7) + 7) % 7;
+    const sharps = [3, 0, 4, 1, 5, 2, 6], flats = [6, 2, 5, 1, 4, 0, 3];  // F C G D A E B / B E A D G C F
+    let acc = 0;
+    if (st.fifths > 0 && sharps.slice(0, st.fifths).includes(li)) acc = 1;
+    if (st.fifths < 0 && flats.slice(0, -st.fifths).includes(li)) acc = -1;
+    const written = (oct + 1) * 12 + LET[li] + acc;
+    const pitch = written - st.shift;
+    const at = this._unitAt(cx, cy);
+    if (!at) return null;
+    const a = Math.max(0, Math.round(at.u));
+    const yLine = best.top + step * best.sp / 2;
+    const name = ["C", "D", "E", "F", "G", "A", "B"][li] + (acc > 0 ? "♯" : acc < 0 ? "♭" : "") + (oct);
+    return { part: st.po.idx, pitch, a, y: yLine, step, sp: best.sp, top: best.top, name, written };
+  }
+  _ghost(cx, cy) {
+    const g = $("#ghost"), pl = this._placeAt(cx, cy);
+    if (!pl) { g.style.display = "none"; return; }
+    const bar = this.proj.beats * this.proj.grid;
+    // 畫面上對齊那一格的位置
+    const lay = this.mLay && this.mLay[Math.floor(pl.a / bar)];
+    let x = cx;
+    if (lay) {
+      const a = lay.a, paper = $("#edPaper"), pr = paper.getBoundingClientRect();
+      for (let i = 0; i + 1 < a.length; i++) if (pl.a <= a[i + 1][0]) { const f = (pl.a - a[i][0]) / (a[i + 1][0] - a[i][0] || 1); x = a[i][1] + f * (a[i + 1][1] - a[i][1]) - paper.scrollLeft + pr.left + 5; break; }
+    }
+    g.querySelectorAll(".ledger").forEach(e => e.remove());
+    for (let k = -2; k >= pl.step; k -= 2) { const e = document.createElement("div"); e.className = "ledger"; e.style.top = (pl.top + k * pl.sp / 2 - pl.y) + "px"; g.appendChild(e); }
+    for (let k = 10; k <= pl.step; k += 2) { const e = document.createElement("div"); e.className = "ledger"; e.style.top = (pl.top + k * pl.sp / 2 - pl.y) + "px"; g.appendChild(e); }
+    Object.assign(g.style, { display: "block", left: x + "px", top: pl.y + "px" });
+    g.querySelector("b").textContent = `${pl.name}　第 ${Math.floor(pl.a / bar) + 1} 小節`;
+  }
+  addAt(cx, cy) {
+    const pl = this._placeAt(cx, cy); if (!pl) return;
+    const pi = pl.part, ns = this._notes(pi), kind = this.proj.parts[pi].kind;
+    this.snapshot();
+    const same = ns.find(n => n.a === pl.a);
+    if (same && kind !== "melody") {
+      if (!same.p.includes(pl.pitch)) same.p.push(pl.pitch);
+      same.p.sort((x, y) => x - y); same.c = 1;
+      this.sel = { part: pi, note: same.id, pitch: pl.pitch };
+    } else {
+      let f = 1;
+      if (this._durUnits() !== Math.floor(this._durUnits())) { this._refineGrid(); f = 2; }
+      const len = Math.max(1, Math.round(this._durUnits()));
+      const a = pl.a * f;
+      this._clearRange(pi, a, a + len);
+      const nt = { id: this._newId(pi), a, l: len, p: [pl.pitch], c: 1 };
+      ns.push(nt); this._sort(pi);
+      this.sel = { part: pi, note: nt.id };
+    }
+    this.changed();
+    if (this.player) this.player.previewNote && this.player.previewNote(pl.pitch);
+  }
+
   _rangeNotes() {
     if (!this.sel || !this.sel.range) return [];
     const [a0, a1] = this.sel.range;
@@ -756,6 +845,7 @@ export class Editor {
       const cd = e.target.closest(".cbar");
       if (cd) { const a = +cd.dataset.bar * this.proj.beats * this.proj.grid; this.player.seek(this.player.map.unitToTime(a)); return; }
       if (this._justScrubbed) { this._justScrubbed = false; return; }
+      if (this.adding) { this.addAt(e.clientX, e.clientY); return; }
       const h = this._hit(e.target) || this._nearest(e.clientX, e.clientY);
       const go = u => { if (u != null && this.player) this.player.seek(this.player.map.unitToTime(u)); };
       if (!h) {
@@ -808,6 +898,8 @@ export class Editor {
       if (k.toLowerCase() === "m") { this.merge(); return; }
       if (k === "Escape") { this.select(null); return; }
       if (k.toLowerCase() === "l" && !e.ctrlKey) { e.preventDefault(); this.editLyric(); return; }
+      if (k.toLowerCase() === "n" && !e.ctrlKey) { e.preventDefault(); this.setAdding(); return; }
+      if (k === "Escape" && this.adding) { this.setAdding(false); return; }
       if (k === "[") { this.setA(); return; }
       if (k === "]") { this.setB(); return; }
     });
@@ -830,6 +922,10 @@ export class Editor {
       };
       document.addEventListener("pointermove", mv); document.addEventListener("pointerup", up);
     });
+    $("#edPaper").addEventListener("pointermove", e => { if (this.adding) this._ghost(e.clientX, e.clientY); });
+    $("#edPaper").addEventListener("pointerleave", () => $("#ghost").style.display = "none");
+    $("#edPaper").addEventListener("scroll", () => $("#ghost").style.display = "none");
+    $("#addBtn").onclick = () => this.setAdding();
     $("#seek").addEventListener("pointerdown", () => this._seeking = true);
     $("#seek").addEventListener("pointerup", () => this._seeking = false);
     $("#edPaper").addEventListener("wheel", e => {
