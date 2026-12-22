@@ -46,7 +46,7 @@ export class Editor {
     proj.view.parts = proj.parts.map((p, i) => proj.view.parts.find(x => x.idx === i) || { idx: i, inst: p.inst || "c", visible: true });
     this.tk = this.tk || await newToolkit();
     this.player = new Player(proj, pid, (t, playing) => this._onTick(t, playing));
-    this.wave = [];
+    this.wave = []; this.contour = null; this._cvLoading = false;
     if (proj.ensemble === "band" && !proj.bandApplied) { proj.bandApplied = true; setTimeout(() => { if (this.pid === pid) { this.toBand(true); } }, 0); }
     fetch(`/api/wave?id=${encodeURIComponent(pid)}`).then(r => r.json()).then(w => { if (this.pid === pid) { this.wave = w.env || []; this._drawWave(this.player ? this.player.time : 0); } }).catch(() => {});
     this._setupHeader();
@@ -72,6 +72,7 @@ export class Editor {
     const paper = $("#edPaper"), box = $("#edScore");
     const st = paper.scrollTop;
     if (this.view === "chart") { this._renderChart(); return; }
+    if (this.view === "curve") { this._renderCurve(); return; }
     const t0 = performance.now();
     const { mei, map, staves } = buildMEI(this.proj, this.meiOpts());
     this.staves = staves;
@@ -138,6 +139,7 @@ export class Editor {
   _placePlayhead(u, show, playing) {
     const ph = $("#playhead"), hi = $("#barHi");
     if (!ph) return;
+    if (this.view !== "score") { ph.style.display = hi.style.display = "none"; return; }
     const bar = this.proj.beats * this.proj.grid;
     const m = Math.floor(u / bar), lay = this.mLay && this.mLay[m];
     if (!show || !lay) { ph.style.display = hi.style.display = "none"; return; }
@@ -202,6 +204,139 @@ export class Editor {
     return { u: m * bar + bar, row: lay.T };
   }
 
+  // ------------------------------------------------------------ 音高曲線
+  _curvePart() {
+    let i = this.proj.parts.findIndex(p => p.id === "lead");
+    if (i < 0) i = this.proj.parts.findIndex(p => p.kind === "melody");
+    return Math.max(0, i);
+  }
+  _renderCurve() {
+    const paper = $("#edPaper"), box = $("#edScore");
+    $("#playhead") && ($("#playhead").style.display = "none"); $("#barHi") && ($("#barHi").style.display = "none");
+    this.map = {}; this.byNote = {};
+    const dur = Math.max((this.player && this.player.dur) || 0, this.proj.dur || 0, 10);
+    this.cvPx = 110 * this.zoom / 40;                  // 每秒幾個像素（Ctrl+滾輪可以縮放）
+    const W = Math.max(paper.clientWidth, Math.ceil(dur * this.cvPx) + 80), H = Math.max(320, paper.clientHeight - 8);
+    box.innerHTML = `<div class="cvwrap" style="width:${W}px;height:${H}px"><canvas id="pcv"></canvas>${this.contour ? "" : `<span class="cvmsg" id="cvMsg">音高曲線計算中…（第一次打開要等一下）</span>`}</div>`;
+    const cv = $("#pcv");
+    cv.onclick = e => this._curveClick(e);
+    if (!this._cvScroll) { this._cvScroll = () => { if (this.view === "curve") this._drawCurve(); }; paper.addEventListener("scroll", this._cvScroll); }
+    if (!this.contour && !this._cvLoading) {
+      this._cvLoading = true; const pid = this.pid;
+      fetch(`/api/contour?id=${encodeURIComponent(pid)}`).then(r => r.json()).then(c => {
+        this._cvLoading = false; if (this.pid !== pid) return;
+        this.contour = c; if (this.view === "curve") this._renderCurve();
+      }).catch(() => { this._cvLoading = false; });
+    }
+    this._drawCurve();
+  }
+  _cvGeom() {
+    const pi = this._curvePart(), po = (this.proj.view.parts || []).find(x => x.idx === pi) || {};
+    const sh = ((INSTRUMENTS[po.inst] || {}).shift || 0) + (this.proj.transpose || 0);
+    const ns = this.proj.parts[pi] ? this.proj.parts[pi].notes : [];
+    const c = this.contour, off = c && c.off ? c.off : 0;
+    let lo = 200, hi = 0;
+    ns.forEach(n => n.p.forEach(m => { lo = Math.min(lo, m + sh); hi = Math.max(hi, m + sh); }));
+    if (c && c.m) for (const v of c.m) if (v != null) { const w = v - off + sh; if (w > 30 && w < 110) { lo = Math.min(lo, w); hi = Math.max(hi, w); } }
+    if (lo > hi) { lo = 60; hi = 84; }
+    lo = Math.floor(lo) - 3; hi = Math.ceil(hi) + 3;
+    return { pi, sh, ns, off, lo, hi };
+  }
+  _drawCurve() {
+    const cv = $("#pcv"); if (!cv) return;
+    const paper = $("#edPaper"), W = paper.clientWidth, H = cv.parentNode.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + "px"; cv.style.height = H + "px"; }
+    cv.style.left = paper.scrollLeft + "px";
+    cv.parentNode.querySelectorAll(".cvmsg").forEach(m => m.style.left = (paper.scrollLeft + 58) + "px");
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const G = this._cvGeom(); this._cvG = G;
+    const x0 = paper.scrollLeft, px = this.cvPx, LEFT = 46;
+    const rowH = (H - 20) / (G.hi - G.lo + 1);
+    const Y = m => 10 + (G.hi - m + 0.5) * rowH;
+    const X = t => LEFT + t * px - x0;
+    const T0 = (x0 - LEFT) / px, T1 = T0 + W / px;
+    g.fillStyle = "#15151c"; g.fillRect(0, 0, W, H);
+    const NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+    for (let m = G.lo; m <= G.hi; m++) {
+      const black = [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
+      g.fillStyle = black ? "#1b1b24" : "#202029"; g.fillRect(0, Y(m) - rowH / 2, W, rowH);
+      if (((m % 12) + 12) % 12 === 0) { g.fillStyle = "rgba(255,255,255,.16)"; g.fillRect(0, Y(m) + rowH / 2 - 1, W, 1); }
+    }
+    // 小節線
+    const pl = this.player, bar = this.proj.beats * this.proj.grid;
+    if (pl) {
+      const nbar = Math.ceil(pl.map.timeToUnit(pl.dur) / bar) + 1;
+      g.font = "11px system-ui"; g.textAlign = "left";
+      for (let b = 0; b <= nbar; b++) {
+        const t = pl.map.unitToTime(b * bar); if (t < T0 - 1 || t > T1 + 1) continue;
+        g.fillStyle = "rgba(255,255,255,.22)"; g.fillRect(X(t), 0, 1, H);
+        g.fillStyle = "rgba(255,255,255,.45)"; g.fillText(String(b + 1), X(t) + 3, 12);
+        for (let k = 1; k < this.proj.beats; k++) { const tb = pl.map.unitToTime(b * bar + k * this.proj.grid); g.fillStyle = "rgba(255,255,255,.07)"; g.fillRect(X(tb), 0, 1, H); }
+      }
+      // 音符方塊
+      this._cvRects = [];
+      for (const n of G.ns) {
+        const ta = pl.map.unitToTime(n.a), tb = pl.map.unitToTime(n.a + n.l);
+        if (tb < T0 || ta > T1) continue;
+        for (const m of n.p) {
+          const sel = this.sel && this.sel.part === G.pi && (this.sel.note === n.id || (this.sel.range && n.a >= this.sel.range[0] && n.a <= this.sel.range[1]));
+          const low = (n.c ?? 1) < 0.45 && this.proj.view.showConf !== false;
+          const r = [X(ta) + 1, Y(m + G.sh) - rowH / 2 + 1, Math.max(3, (tb - ta) * px - 2), Math.max(4, rowH - 2)];
+          g.fillStyle = sel ? "#4dabf7" : low ? "rgba(214,51,108,.75)" : "rgba(245,159,0,.55)";
+          g.beginPath(); g.roundRect(...r, 3); g.fill();
+          this._cvRects.push([...r, n.id, m]);
+        }
+      }
+    }
+    // 音高曲線
+    const c = this.contour;
+    if (c && c.m && c.m.length) {
+      const fps = c.fps, i0 = Math.max(0, Math.floor(T0 * fps)), i1 = Math.min(c.m.length, Math.ceil(T1 * fps) + 1);
+      g.lineWidth = 2; g.strokeStyle = "#e9ecef"; g.lineJoin = "round";
+      let on = false; g.beginPath();
+      for (let i = i0; i < i1; i++) {
+        const v = c.m[i];
+        if (v == null) { on = false; continue; }
+        const x = X(i / fps), y = Y(v - G.off + G.sh);
+        if (!on) { g.moveTo(x, y); on = true; } else g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    // 左邊音名
+    g.fillStyle = "#101016"; g.fillRect(0, 0, LEFT - 4, H);
+    g.font = "11px system-ui"; g.textAlign = "right";
+    for (let m = G.lo; m <= G.hi; m++) {
+      const pc = ((m % 12) + 12) % 12;
+      if (rowH < 11 && ![0, 4, 7].includes(pc)) continue;
+      g.fillStyle = pc === 0 ? "#fff" : "rgba(255,255,255,.5)";
+      g.fillText(NAMES[pc] + (Math.floor(m / 12) - 1), LEFT - 8, Y(m) + 4);
+    }
+    // 播放線
+    if (pl) { const x = X(pl.time); if (x > LEFT) { g.fillStyle = "#f03e3e"; g.fillRect(x - 1, 0, 2.5, H); } }
+    const msg = $("#cvMsg");
+    if (msg && c) msg.remove();
+    if (c && !$("#cvInfo")) {
+      const s = document.createElement("span"); s.className = "cvmsg"; s.id = "cvInfo";
+      s.textContent = `白線＝實際的音高　橘色＝扒出來的音（點一下可以改，↑↓ 換音）` + (Math.abs(c.off || 0) >= 0.08 ? `　整首偏${c.off < 0 ? "低" : "高"} ${Math.abs(c.off).toFixed(2)} 個半音，已對齊` : "");
+      cv.parentNode.appendChild(s); s.style.left = (paper.scrollLeft + 58) + "px";
+    }
+  }
+  _curveClick(e) {
+    const r = e.target.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    const hit = (this._cvRects || []).find(q => x >= q[0] && x <= q[0] + q[2] && y >= q[1] - 2 && y <= q[1] + q[3] + 2);
+    const pl = this.player; if (!pl) return;
+    if (hit) {
+      const n = this._notes(this._cvG.pi).find(z => z.id === hit[4]);
+      this.select({ part: this._cvG.pi, note: hit[4], pitch: n && n.p.length > 1 ? hit[5] : null });
+      if (n) pl.seek(pl.map.unitToTime(n.a));
+    } else {
+      this.select(null);
+      pl.seek(Math.max(0, (x + $("#edPaper").scrollLeft - 46) / this.cvPx));
+    }
+    this._drawCurve();
+  }
+
   _renderChart() {
     const p = this.proj, g = p.grid, bar = p.beats * g, T = p.transpose || 0;
     const last = Math.max(bar, ...p.parts.flatMap(x => x.notes.map(n => n.a + n.l)), p.minUnits || 0);
@@ -257,6 +392,7 @@ export class Editor {
   }
   select(sel) { this.sel = sel; this._paintSel(); this._showEditBar(); }
   _paintSel() {
+    if (this.view === "curve") { this._drawCurve(); }
     document.querySelectorAll("#edScore .sel").forEach(e => e.classList.remove("sel"));
     if (!this.sel) return;
     if (this.sel.note != null || this.sel.range) {
@@ -746,6 +882,11 @@ export class Editor {
     if (!this._seeking) $("#seek").value = pl.dur ? t / pl.dur * 1000 : 0;
     this._drawWave(t);
     $("#playBtn").textContent = playing ? "⏸" : "▶";
+    if (this.view === "curve") {
+      const paper = $("#edPaper"), x = 46 + t * (this.cvPx || 110);
+      if (this.follow && playing && (x < paper.scrollLeft + 60 || x > paper.scrollLeft + paper.clientWidth - 80)) paper.scrollLeft = Math.max(0, x - paper.clientWidth * 0.25);
+      this._drawCurve();
+    }
     const u = pl.map.timeToUnit(t);
     // 亮起正在響的音
     const on = [];
@@ -855,6 +996,7 @@ export class Editor {
       const cd = e.target.closest(".cbar");
       if (cd) { const a = +cd.dataset.bar * this.proj.beats * this.proj.grid; this.player.seek(this.player.map.unitToTime(a)); return; }
       if (this._justScrubbed) { this._justScrubbed = false; return; }
+      if (this.view === "curve") return;      // 音高曲線自己處理點擊
       if (this.adding) { this.addAt(e.clientX, e.clientY); return; }
       const h = this._hit(e.target) || this._nearest(e.clientX, e.clientY);
       const go = u => { if (u != null && this.player) this.player.seek(this.player.map.unitToTime(u)); };

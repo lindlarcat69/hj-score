@@ -203,3 +203,7 @@ body.adding #edScore{cursor:crosshair}
 #ghost i{position:absolute;width:13px;height:10px;border-radius:50%;background:rgba(245,159,0,.85);transform:translate(-50%,-50%) rotate(-20deg);box-shadow:0 0 0 2px rgba(245,159,0,.3)}
 #ghost b{position:absolute;left:12px;top:-22px;font:600 12px/1 system-ui;background:#f59f00;color:#1b1b1b;padding:3px 6px;border-radius:6px;white-space:nowrap}
 #ghost .ledger{position:absolute;width:22px;height:1.5px;background:rgba(245,159,0,.85);transform:translateX(-50%)}
+
+.cvwrap{position:relative}
+.cvwrap canvas{position:absolute;left:0;top:0;display:block;cursor:pointer}
+.cvmsg{position:absolute;left:58px;top:20px;display:inline-block;background:rgba(0,0,0,.55);color:#fff;padding:6px 10px;border-radius:8px;font-size:13px;z-index:2}

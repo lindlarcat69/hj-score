@@ -100,3 +100,42 @@ def to_mp3(src, dst, ffmpeg):
     subprocess.run([ffmpeg, "-y", "-v", "error", "-i", str(src), "-codec:a", "libmp3lame", "-b:a", "192k",
                     str(dst)], check=True, creationflags=NO_WINDOW)
     return dst
+
+
+def contour(pid):
+    """主旋律的音高曲線（每秒 50 點，MIDI 音高，小數），算一次就存起來"""
+    import json as _j
+    import numpy as np
+    import librosa
+    it = find(pid)
+    od = Path(it["outdir"])
+    cache = od / "_音高曲線.json"
+    if cache.exists():
+        return _j.loads(cache.read_text(encoding="utf-8"))
+    proj = load(pid)
+    au = proj.get("audio") or {}
+    src = od / au["mix"]
+    if au.get("vocals") and (od / au["vocals"]).exists():
+        try:
+            yv, _ = librosa.load(str(od / au["vocals"]), sr=8000, mono=True, duration=120)
+            ym, _ = librosa.load(str(src), sr=8000, mono=True, duration=120)
+            if np.sqrt(np.mean(yv ** 2)) > 0.3 * np.sqrt(np.mean(ym ** 2)):
+                src = od / au["vocals"]
+        except Exception:
+            pass
+    sr, hop = 16000, 320
+    y, _ = librosa.load(str(src), sr=sr, mono=True)
+    from scipy.signal import butter, sosfilt
+    y = sosfilt(butter(6, 72, "highpass", fs=sr, output="sos"), y)
+    f0, vf, vp = librosa.pyin(y, fmin=70, fmax=1500, sr=sr, frame_length=1024, hop_length=hop)
+    e = librosa.feature.rms(y=y, frame_length=1024, hop_length=hop)[0][: len(f0)]
+    m = librosa.hz_to_midi(np.nan_to_num(f0, nan=1.0))
+    ok = vf & (vp > 0.3) & (e > np.percentile(e, 95) * 0.05)
+    vv = m[ok]
+    off = 0.0
+    if len(vv) > 50:
+        off = float(np.angle(np.mean(np.exp(2j * np.pi * (vv - np.round(vv))))) / (2 * np.pi))
+    res = {"fps": sr / hop, "off": round(off, 3), "src": src.name,
+           "m": [round(float(x), 2) if k else None for x, k in zip(m, ok)]}
+    cache.write_text(_j.dumps(res), encoding="utf-8")
+    return res

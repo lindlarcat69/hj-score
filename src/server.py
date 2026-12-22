@@ -200,6 +200,15 @@ def _runner_once():
         S.files, S.outdir = {}, None
         job(jr["input"], jr["opts"], jr)
         S.emit("jobend", {"jid": jr["jid"], "status": jr["status"], "project": jr.get("project"), "msg": jr.get("msg")})
+        if jr.get("project"):
+            # 背景先把音高曲線算好，打開「音高曲線」就不用等
+            def _pre(pid=jr["project"]):
+                try:
+                    import project
+                    project.contour(pid)
+                except Exception:
+                    pass
+            threading.Thread(target=_pre, daemon=True).start()
         S.current = None
 
 
@@ -305,6 +314,14 @@ class H(BaseHTTPRequestHandler):
             import project
             pid = parse_qs(u.query).get("id", [""])[0]
             self._json(project.load_ai(pid) or {})
+        elif u.path == "/api/contour":
+            import project
+            pid = parse_qs(u.query).get("id", [""])[0]
+            try:
+                self._json(project.contour(pid))
+            except Exception as e:
+                flog("contour\n" + traceback.format_exc())
+                self._json({"m": [], "error": str(e)})
         elif u.path == "/api/wave":
             import project
             pid = parse_qs(u.query).get("id", [""])[0]
